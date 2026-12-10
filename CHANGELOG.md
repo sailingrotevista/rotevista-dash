@@ -1,5 +1,10 @@
 # Changes
 
+## 9.6.1 — 2026-12-10
+
+- Fix map tile compositing on Samsung Tizen so loaded tiles retain their map colours instead of washing out. Add a subtle 256 px loading grid in both day and night themes.
+- Document the agreed improvement backlog and clarify its location in the project structure guide.
+
 ## 9.6.0-beta.9 — 2026-10-27
 
 - Separate memoized chart grids, depth threshold lines and scale labels from the moving trace, retaining layout, thresholds and chart formulas.

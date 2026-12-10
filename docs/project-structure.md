@@ -57,7 +57,7 @@ shared/                          politiche e strumenti condivisi
 ## Frontend e strumenti
 
 - `src/components/`, `src/hooks/` e `src/utils/` mantengono la loro struttura. Gli adattatori del frontend importano i moduli condivisi nelle nuove posizioni, senza duplicarne il codice.
-- `test/` mantiene la suite comune. `docs/` mantiene le specifiche per comportamento.
+- `test/` mantiene la suite comune. `docs/` mantiene le specifiche per comportamento e [improvements.md](improvements.md), la backlog delle idee concordate ma non ancora implementate.
 - [dashboardDevServer.js](../dashboardDevServer.js), `vite.config.mts` e `index.html` restano in radice come strumenti di avvio del frontend. La separazione dev/Cerbo rimane invariata.
 - `public/` resta la destinazione della build; percorsi pubblici, manifest e icone non cambiano.
 

@@ -1317,6 +1317,34 @@ body.night-mode .compass-inner-btn:active,
     z-index: 1;
 }
 
+.ais-view-container.night-mode .ais-leaflet-map {
+    background-color: #242427;
+    background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.055) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+    background-size: 256px 256px;
+}
+
+.ais-view-container.day-mode .ais-leaflet-map {
+    background-color: #f1f1ef;
+    background-image:
+        linear-gradient(to right, rgba(15, 23, 42, 0.055) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(15, 23, 42, 0.055) 1px, transparent 1px);
+    background-size: 256px 256px;
+}
+
+/* Keep Leaflet's plus-lighter tile blending inside its own stacking context.
+   Some browser compositors otherwise blend the base map against the white page. */
+.ais-leaflet-map .leaflet-tile-pane {
+    isolation: isolate;
+}
+
+/* Samsung/Tizen compatibility: additive blending washed out the Esri base
+   layer after Leaflet's fractional zoom animation. */
+.ais-leaflet-map .leaflet-tile-pane img.leaflet-tile {
+    mix-blend-mode: normal;
+}
+
 .ais-top-bar {
     position: absolute;
     top: calc(env(safe-area-inset-top, 0px) + 16px);
