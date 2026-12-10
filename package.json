@@ -1,8 +1,15 @@
 {
   "name": "@sailingrotevista/rotevista-dash",
-  "version": "9.6.1",
+  "version": "9.6.2",
   "description": "Wind Dashboard with navigation and course aids",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sailingrotevista/rotevista-dash.git"
+  },
   "main": "index.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "publishConfig": {
     "access": "public"
   },
@@ -15,16 +22,23 @@
   "license": "MIT",
   "signalk": {
     "displayName": "Rotevista Wind Dashboard",
-    "appIcon": "icons/dash.png"
+    "appIcon": "icons/dash.png",
+    "screenshots": [
+      "./screenshots/rotevista-day.jpg",
+      "./screenshots/rotevista-night.jpg",
+      "./screenshots/rotevista-map-night.jpg"
+    ]
   },
   "scripts": {
     "dev": "vite",
     "build": "vite build && mkdir -p dist && cp -r public/. dist/",
     "prepublishOnly": "npm run build",
     "lint": "tsc --noEmit",
+    "test": "node --test test/*.test.js",
     "preview": "vite preview --host 0.0.0.0 --port 3000"
   },
   "files": [
+    "CHANGELOG.md",
     "index.js",
     "ais",
     "wind",
@@ -34,6 +48,8 @@
     "sensors",
     "public",
     "icons",
+    "screenshots",
+    "test",
     "apple-touch-icon.png",
     "manifest.json",
     "settings.json"
