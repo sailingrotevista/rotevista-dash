@@ -93,6 +93,7 @@ class AisEngine {
         this.bubbleEntryTracker = new BubbleEntryTracker();
         this.sharedAlerts = new AisSharedAlerts();
         this.lastNearbyVessels = [];
+        this.lastApiTracks = [];
         this.lastHarborClusters = [];
         this.topThreat = null;
         this.lastOwnGps = { lat: null, lon: null, t: 0 };
@@ -110,6 +111,10 @@ class AisEngine {
 
     getNearbyVessels() {
         return this.lastNearbyVessels;
+    }
+
+    getApiTracks() {
+        return this.lastApiTracks;
     }
 
     getHarborClusters() {
@@ -832,6 +837,12 @@ class AisEngine {
                 });
             }
             this.aisDiagnostics.lastError = null;
+            // The tracker holds received fixes for stationary vessels too.
+            // Keep this separate from the legacy moving-only trail.
+            this.lastApiTracks = nearbyVessels.slice(0, 500).map(v => ({
+                id: v.id, retentionMs: maxTrailAgeMs,
+                points: this.motionTracker.getObservedTrail(v.id, now, maxTrailAgeMs),
+            })).filter(track => track.points.length);
         } catch (err) {
             this.aisDiagnostics.status = 'ERROR';
             this.aisDiagnostics.lastError = err && err.message ? err.message : String(err);

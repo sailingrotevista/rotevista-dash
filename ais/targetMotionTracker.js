@@ -190,7 +190,7 @@ class TargetMotionTracker {
             state.observations.push(point);
             state.observations = compactAisTrail(state.observations, now,
                 this.config.observationMinutes * 60000, this.config.maxObservationPoints);
-            state.trail.push({ lat: point.lat, lon: point.lon, t: point.t });
+            state.trail.push({ lat: point.lat, lon: point.lon, t: point.t, sourceTime: point.sourceTime });
             state.trail = compactAisTrail(state.trail, now, historyMs, this.config.maxTrailPoints);
             state.lastFix = { ...fix };
             state.prediction.update({ ...fix, cog: point.cog, sog: point.sog });
@@ -329,8 +329,16 @@ class TargetMotionTracker {
                 windMooring: describeWindMooring(state,this.config,state.restConfirmed,now) } : null,
             lastFixTime: state.lastFix.t,
             predictionStability: state.prediction.get(now,state.motionState === 'MOVING'),
-            trail: state.trail.map(p => ({ ...p })),
+            trail: state.trail.map(({ lat, lon, t }) => ({ lat, lon, t })),
         };
+    }
+
+    // Historical AIS fixes only. Reading never creates an observation.
+    getObservedTrail(id, now, historyMs) {
+        const state = this.targets.get(id);
+        if (!state) return [];
+        return state.trail.filter(p => Number.isFinite(p.sourceTime) && p.sourceTime <= now &&
+            p.sourceTime >= now - historyMs).map(p => ({ lat: p.lat, lon: p.lon, t: p.sourceTime }));
     }
 
     remove(id) { this.targets.delete(id); }

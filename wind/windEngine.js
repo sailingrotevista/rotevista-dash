@@ -30,10 +30,11 @@ function resolveHeading(raw, timestamps, now, policy, allowCog = true, normalize
   const magnetic = fresh('navigation.headingMagnetic', policy.headingMaxAgeMs);
   if (magnetic !== null) {
     const variation = resolveDeclination(raw, now);
-        if (variation !== null) {
-          onResolve(['navigation.headingMagnetic', 'navigation.magneticVariation']);
-          return (magnetic + variation + Math.PI * 2) % (Math.PI * 2);
-        }
+    if (variation !== null) {
+      onResolve(['navigation.headingMagnetic', 'navigation.position'],
+        { name: resolveDeclination.model, expiresAt: resolveDeclination.expiresAt });
+      return (magnetic + variation + Math.PI * 2) % (Math.PI * 2);
+    }
   }
     if (trueHeading !== null) { onResolve(['navigation.headingTrue']); return trueHeading; }
   if (!allowCog) return null;
@@ -290,8 +291,8 @@ class WindEngine {
         const aws = this.normalizedAwsManaged ? this.getNormalizedAws(now) : fresh('environment.wind.speedApparent',awsMaxAgeMs,value => value >= 0 && value <= 51.44);
         const awa = fresh('environment.wind.angleApparent',awaMaxAgeMs,angle);
         const cog = fresh('navigation.courseOverGroundTrue',headingMaxAgeMs,angle);
-        let headingPaths = [], compassPaths = [];
-        const heading = resolveHeading(raw,times,now,windDataPolicy,true,this.normalizedSogManaged ? sog : undefined,normalizedAngles,p=>{headingPaths=p;});
+        let headingPaths = [], compassPaths = [], headingModel = null, compassModel = null;
+        const heading = resolveHeading(raw,times,now,windDataPolicy,true,this.normalizedSogManaged ? sog : undefined,normalizedAngles,(p,m)=>{headingPaths=p;headingModel=m || null;});
         const measuredSpeed = stw !== null && !(sog !== null && sog > 0.77 && stw < 0.25) ? stw : sog;
         let twa = fresh('environment.wind.angleTrueWater',twaNativeMaxAgeMs,angle);
         if (twa === null && aws !== null && awa !== null) {
@@ -299,24 +300,36 @@ class WindEngine {
             if (Math.hypot(x,y) > trueWindDirectionMinSpeedMps) twa = Math.atan2(y,x);
         }
         const tws = resolveTws(raw,times,now,windDataPolicy,this.normalizedSogManaged ? sog : undefined,this.normalizedAwsManaged ? aws : undefined,this.normalizedStwManaged ? stw : undefined,this.normalizedTwsManaged ? this.getNormalizedTws(now) : undefined,normalizedAngles?.['environment.wind.angleApparent']);
-        const compass = resolveHeading(raw,times,now,windDataPolicy,false,this.normalizedSogManaged ? sog : undefined,normalizedAngles,p=>{compassPaths=p;});
+        const nativeTws = this.normalizedTwsManaged ? this.getNormalizedTws(now)
+            : fresh('environment.wind.speedTrue',twsNativeMaxAgeMs,value => value >= 0 && value <= 51.44);
+        const compass = resolveHeading(raw,times,now,windDataPolicy,false,this.normalizedSogManaged ? sog : undefined,normalizedAngles,(p,m)=>{compassPaths=p;compassModel=m || null;});
         const nativeTwd = fresh('environment.wind.directionTrue',twdNativeMaxAgeMs,angle);
         const twd = twa !== null && compass !== null ? compass+twa : nativeTwd !== null ? nativeTwd :
             twa !== null && heading !== null ? heading+twa : null;
         const nativeTwa = fresh('environment.wind.angleTrueWater',twaNativeMaxAgeMs,angle);
         const speedPath = stw !== null && !(sog !== null && sog > 0.77 && stw < 0.25)
             ? 'navigation.speedThroughWater' : sog !== null ? 'navigation.speedOverGround' : null;
-        const apparentPaths = ['environment.wind.speedApparent','environment.wind.angleApparent', ...(speedPath ? [speedPath] : [])];
+        const speedPaths = speedPath ? [speedPath] : [];
+        // The near-zero STW override depends on both speed measurements.
+        if (stw !== null && stw < 0.25 && sog !== null) {
+            for (const path of ['navigation.speedThroughWater','navigation.speedOverGround'])
+                if (!speedPaths.includes(path)) speedPaths.push(path);
+        }
+        const apparentPaths = ['environment.wind.speedApparent','environment.wind.angleApparent', ...speedPaths];
         const twaPaths = nativeTwa !== null ? ['environment.wind.angleTrueWater'] : apparentPaths;
         const twdPaths = twa !== null && compass !== null ? [...twaPaths,...compassPaths]
             : nativeTwd !== null ? ['environment.wind.directionTrue']
             : [...twaPaths,...headingPaths];
         return { stw, sog, depth, aws, awa, cog, heading, twa, tws, twd, nativeTwa,
-            derived: { speedTrue: this.getNormalizedTws(now) === null,
+            derived: { speedTrue: nativeTws === null,
                 angleTrueWater: nativeTwa === null,
                 directionTrue: (twa !== null && compass !== null) || (nativeTwd === null && twa !== null && heading !== null) },
             dependencies: { speedTrue: apparentPaths, angleTrueWater: twaPaths, directionTrue: twdPaths },
-            nativeTws: this.normalizedTwsManaged ? this.getNormalizedTws(now) : null,
+            incomplete: { speedTrue: !speedPath, angleTrueWater: nativeTwa === null && !speedPath,
+                directionTrue: (twa !== null && compass !== null || nativeTwd === null) && nativeTwa === null && !speedPath },
+            models: { directionTrue: twa !== null && compass !== null ? compassModel
+                : nativeTwd === null ? headingModel : null },
+            nativeTws,
             nativeTwd };
     }
 

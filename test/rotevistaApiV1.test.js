@@ -14,6 +14,7 @@ function fixture(now) {
         targets: [{ id: 'mmsi:123', isProjected: true, trail: [{ lat: 1, lon: 2, t: now - 1000 }] }],
         diagnostics: { status: 'RUNNING', lastRun: new Date(now).toISOString() },
         alerts: { revision: 1 }, motion: { valid: true }, windReadings: null },
+        tracks: [{ id: 'mmsi:123', retentionMs: 900000, points: [{ lat: 1, lon: 2, t: now - 1000 }] }],
         histories: { depth: [{ val: 4, time: now - 1000 }, { val: 5, time: now }] },
         config: { historyMinutes: 5 },
     };
@@ -33,6 +34,7 @@ test('versioned read-only interface copies data and closes on stop', () => {
         service.update(input);
         assert.deepEqual(events, ['update']);
         input.frame.targets[0].trail[0].lat = 99;
+        input.tracks[0].points[0].lat = 99;
         const state = api.getState();
         state.navigation.position.value.latitude = 0;
         state.ais.targets[0].trail[0].lat = 0;
@@ -62,9 +64,13 @@ test('measurements preserve timestamps and expire without a new observation', ()
         assert.equal(state.navigation.speedOverGround.unit, 'm/s');
         assert.equal(state.navigation.vmg.kind, 'derived');
         assert.equal(state.environment.depth.belowTransducer.status, 'UNAVAILABLE');
-        assert.equal(state.ais.targets[0].isProjected, true);
+        assert.deepEqual(state.ais.targets, []);
+        assert.equal(state.health.ais, 'waiting-own-gps');
+        assert.equal(apiTrackAvailability(service), 'waiting-own-gps');
     } finally { service.stop(); }
 });
+
+function apiTrackAvailability(service) { return service.interface.getTracks()[0]?.availability; }
 
 test('history and tracks validate ranges and cap results', () => {
     const service = createRotevistaApi(), now = Date.now();
@@ -100,7 +106,7 @@ test('derived wind retains input times and stale services do not expose current 
         value: 0.5, valid: true, source: 'wind', timestamp: now - 2000, expiresAt: now + 3000,
     };
     input.frame.windReadings = { tws: 4, derived: { speedTrue: true },
-        dependencies: { speedTrue: ['environment.wind.speedApparent', 'environment.wind.angleApparent'] } };
+        dependencies: { speedTrue: ['environment.wind.speedApparent', 'environment.wind.angleApparent', 'navigation.speedOverGround'] } };
     input.frame.diagnostics.status = 'ERROR';
     service.start();
     try {

@@ -1,5 +1,12 @@
 # Changes
 
+## 10.0.0-beta.2 — 2026-12-22
+
+- Track the actual inputs and expiry of derived wind, including WMM position dependencies.
+- Report incomplete wind provenance and consistent AIS availability across HTTP and in-process readers.
+- Expose historical received fixes for stationary vessels without creating observations from projections.
+- Reuse AIS snapshots and copy history only on read to reduce the 1 Hz API overhead.
+
 ## 10.0.0-beta.1 — 2026-12-22
 
 - Add versioned read-only HTTP and in-process APIs for Rotevista integrations, including Anchor Watch.

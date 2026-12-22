@@ -285,6 +285,7 @@ module.exports = function (app) {
                 frame: {
                     sampledAt: now, sensors: sensorError ? null : sensorDerivedData.getSnapshot(), sensorError,
                     targets: aisEngine.getNearbyVessels(),
+                    aisMaxAgeMs: Math.max(60000, intervalMs * 3),
                     diagnostics: aisEngine.getApiDiagnostics(),
                     windReadings: sensorError ? null : windEngine.getWindReadings(now),
                     motion: dashboardSession.liveOwnMotion || null,
@@ -292,6 +293,7 @@ module.exports = function (app) {
                     harborClusters: aisEngine.getHarborClusters(),
                     topThreat: aisEngine.getTopThreat(),
                 },
+                tracks: aisEngine.getApiTracks(),
                 histories: windEngine.getHistories(),
                 config: { historyMinutes: currentConfig.graphs?.historyMinutes ?? null,
                     dashboardMode: dashboardSession.mode, propulsionMode: dashboardSession.propulsionMode },

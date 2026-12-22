@@ -11,77 +11,147 @@ const UNITS = {
     'environment.wind.directionTrue': 'rad', 'environment.depth.belowTransducer': 'm',
 };
 const CHANNELS = ['stw', 'sog', 'depth', 'tws', 'vmg', 'aws', 'twd'];
-const clone = value => structuredClone(value);
+const parseInteger = v => typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : NaN;
 
+function usableValue(path, value) {
+    if (path === 'navigation.position') return Number.isFinite(value?.latitude) && Number.isFinite(value?.longitude) &&
+        Math.abs(value.latitude) <= 90 && Math.abs(value.longitude) <= 180;
+    return Number.isFinite(value);
+}
 function measurement(path, m, now) {
     if (!m) return { value: null, unit: UNITS[path], timestamp: null, source: null,
         valid: false, expiresAt: null, status: 'UNAVAILABLE', kind: 'measured' };
     const expired = Number.isFinite(m.expiresAt) && now >= m.expiresAt;
-    const valid = m.valid === true && !expired;
+    const documented = Number.isFinite(m.timestamp) && Number.isFinite(m.expiresAt) &&
+        m.expiresAt >= m.timestamp && typeof m.source === 'string' && m.source.length > 0;
+    const valid = m.valid === true && documented && usableValue(path, m.value) && m.timestamp <= now && !expired;
     return { ...m, value: valid ? m.value : null, unit: UNITS[path], valid,
-        status: expired ? 'STALE' : m.status, kind: 'measured' };
+        status: expired ? 'STALE' : m.valid === true && !valid ? 'INCOMPLETE' : m.status, kind: 'measured' };
 }
 
-function createRotevistaApi() {
+function derivedWind(readings, sensors, now) {
+    const result = {};
+    for (const [name, value, unit] of [
+        ['speedTrue', readings?.tws, 'm/s'], ['angleTrueWater', readings?.twa, 'rad'],
+        ['directionTrue', readings?.twd, 'rad'],
+    ]) {
+        if (!Number.isFinite(value) || readings?.derived?.[name] !== true) continue;
+        const paths = readings.dependencies?.[name] || [];
+        const inputs = paths.map(path => {
+            const m = sensors?.measurements?.[path];
+            return { path, source: m?.source ?? null, timestamp: m?.timestamp ?? null,
+                expiresAt: m?.expiresAt ?? null, sourceValid: m?.valid === true && usableValue(path, m.value),
+                valid: m?.valid === true && usableValue(path, m.value) && Number.isFinite(m.timestamp) && m.timestamp <= now &&
+                    Number.isFinite(m.expiresAt) && now < m.expiresAt };
+        });
+        const model = readings.models?.[name] || null;
+        const has = path => paths.includes(path);
+        const apparent = has('environment.wind.speedApparent') && has('environment.wind.angleApparent');
+        const speed = has('navigation.speedThroughWater') || has('navigation.speedOverGround');
+        const headingComplete = (!has('navigation.headingMagnetic') || (model && has('navigation.position'))) &&
+            (!has('navigation.courseOverGroundTrue') || has('navigation.speedOverGround'));
+        const required = name === 'directionTrue'
+            ? (has('environment.wind.angleTrueWater') || (apparent && speed)) &&
+                (has('navigation.headingTrue') || has('navigation.headingMagnetic') || has('navigation.courseOverGroundTrue')) && headingComplete
+            : apparent && speed;
+        const complete = required && !readings.incomplete?.[name] && inputs.length > 0 &&
+            inputs.every(i => i.sourceValid && typeof i.source === 'string' && i.source.length &&
+                Number.isFinite(i.timestamp) && Number.isFinite(i.expiresAt) && i.expiresAt >= i.timestamp) &&
+            (!model || (typeof model.name === 'string' && Number.isFinite(model.expiresAt)));
+        const expired = inputs.some(i => Number.isFinite(i.expiresAt) && now >= i.expiresAt) ||
+            Boolean(model && now >= model.expiresAt);
+        const future = inputs.some(i => Number.isFinite(i.timestamp) && i.timestamp > now);
+        const valid = Boolean(complete && !expired && !future);
+        const normalized = name === 'directionTrue' ? ((value % (2*Math.PI))+2*Math.PI)%(2*Math.PI) : value;
+        result[name] = { value: valid ? normalized : null, unit, kind: 'derived', source: 'DASH',
+            timestamp: complete ? Math.min(...inputs.map(i => i.timestamp)) : null,
+            expiresAt: complete ? Math.min(...inputs.map(i => i.expiresAt), model?.expiresAt ?? Infinity) : null,
+            inputs, ...(model ? { model } : {}), valid,
+            status: expired ? 'STALE' : valid ? 'VALID' : 'INCOMPLETE',
+            ...(!complete && !expired ? { estimate: normalized, reason: 'Incomplete input provenance or fallback without boat speed' } : {}) };
+    }
+    return result;
+}
+
+function createRotevistaApi({ cloneValue = structuredClone, clock = Date.now } = {}) {
     let active = false, frame = null, histories = {}, config = {};
+    let targetSource, trackSource, targets = [], tracks = [];
+    const memo = new Map();
     const listeners = new Set();
     function notify(event) {
         for (const listener of [...listeners]) {
             try { listener(Object.freeze(event)); } catch { /* Consumers cannot interrupt Dash. */ }
         }
     }
-    function state(now = Date.now()) {
-        if (!active || !frame) return null;
-        const { sensors, targets, targetCount, alerts, motion, diagnostics, sampledAt, harborClusters, topThreat, windReadings, sensorError } = frame;
-        if (now - sampledAt > 5000) return null;
-        const measurements = Object.fromEntries(Object.keys(UNITS).map(path =>
-            [path, measurement(path, sensors?.measurements?.[path], now)]));
-        const group = prefix => Object.fromEntries(Object.entries(measurements)
-            .filter(([path]) => path.startsWith(prefix)).map(([path, m]) => [path.slice(prefix.length), m]));
-        const derived = sensors?.derived?.vmg;
+    function available(now = clock()) {
+        return active && frame && now >= frame.sampledAt && now - frame.sampledAt <= 5000;
+    }
+    function aisAvailability(now) {
+        const d = frame.diagnostics;
+        if (d?.status === 'ERROR') return 'error';
+        if (!d || d.status === 'INITIALIZING') return 'initializing';
+        if (d.status === 'WAITING_OWN_GPS') return 'waiting-own-gps';
+        if (!measurement('navigation.position', frame.sensors?.measurements?.['navigation.position'], now).valid)
+            return 'waiting-own-gps';
+        const lastRun = Date.parse(d.lastRun);
+        if (!Number.isFinite(lastRun) || now < lastRun || now - lastRun > (frame.aisMaxAgeMs ?? 60000))
+            return 'stale';
+        return d.status === 'RUNNING' ? 'available' : 'stale';
+    }
+    function group(prefix, now) {
+        return Object.fromEntries(Object.keys(UNITS).filter(path => path.startsWith(prefix)).map(path =>
+            [path.slice(prefix.length), measurement(path, frame.sensors?.measurements?.[path], now)]));
+    }
+    function navigation(now) {
+        const derived = frame.sensors?.derived?.vmg;
         const vmg = derived ? { ...derived, unit: 'm/s', kind: 'derived',
             ...(Number.isFinite(derived.expiresAt) && now >= derived.expiresAt ? { value: null, valid: false, status: 'STALE' } : {}) } : null;
-        const derivedWind = {};
-        for (const [name, value, unit] of [
-            ['speedTrue', windReadings?.tws, 'm/s'],
-            ['angleTrueWater', windReadings?.twa, 'rad'],
-            ['directionTrue', windReadings?.twd, 'rad'],
-        ]) {
-            if (Number.isFinite(value) && windReadings?.derived?.[name] === true) {
-                const paths = windReadings?.dependencies?.[name] || [];
-                const inputs = paths.map(path => ({ path, source: measurements[path]?.source ?? null,
-                    timestamp: measurements[path]?.timestamp ?? null, expiresAt: measurements[path]?.expiresAt ?? null }));
-                const timed = inputs.length > 0 && inputs.every(i => Number.isFinite(i.timestamp) && Number.isFinite(i.expiresAt));
-                const deadlines = inputs.map(i => i.expiresAt).filter(Number.isFinite);
-                const expiresAt = deadlines.length ? Math.min(...deadlines) : null;
-                const valid = expiresAt === null || now < expiresAt;
-                const normalized = name === 'directionTrue' ? ((value % (2*Math.PI))+2*Math.PI)%(2*Math.PI) : value;
-                derivedWind[name] = { value: valid ? normalized : null, unit, kind: 'derived', source: 'DASH',
-                    timestamp: timed ? Math.min(...inputs.map(i => i.timestamp)) : null,
-                    expiresAt, inputs, valid, status: valid ? 'VALID' : 'STALE' };
-            }
-        }
-        const aisStatus = diagnostics?.status === 'INITIALIZING' ? 'initializing'
-            : diagnostics?.status === 'ERROR' ? 'error'
-            : diagnostics?.status === 'WAITING_OWN_GPS' ? 'absent'
-            : !diagnostics ? 'absent'
-            : Number.isFinite(Date.parse(diagnostics.lastRun)) && now - Date.parse(diagnostics.lastRun) > 60000 ? 'stale' : 'available';
-        const currentTargets = aisStatus === 'available' ? targets : [];
-        return { version: 1, mode: 'live', sampledAt, navigation: { ...group('navigation.'), motion, vmg },
-            environment: { wind: group('environment.wind.'), depth: group('environment.depth.'), derivedWind },
-            ais: { targets: currentTargets, targetCount, truncated: targetCount > targets.length, diagnostics,
-                harborClusters, topThreat: aisStatus === 'available' ? topThreat : null, sharedAlerts: alerts }, alerts, config,
-            health: { navigation: sensorError ? 'error' : statusOf(measurements['navigation.position']),
-                wind: sensorError ? 'error' : statusOf(measurements['environment.wind.speedApparent']),
-                depth: sensorError ? 'error' : statusOf(measurements['environment.depth.belowTransducer']),
-                ais: aisStatus } };
+        return { ...group('navigation.', now), motion: frame.motion, vmg };
+    }
+    function environment(now) {
+        return { wind: group('environment.wind.', now), depth: group('environment.depth.', now),
+            derivedWind: derivedWind(frame.windReadings, frame.sensors, now) };
+    }
+    function ais(now) {
+        const availability = aisAvailability(now), current = availability === 'available';
+        return { targets: current ? targets : [], targetCount: current ? frame.targetCount : 0,
+            truncated: current && frame.targetCount > targets.length, availability,
+            diagnostics: frame.diagnostics, harborClusters: current ? frame.harborClusters : [],
+            topThreat: current ? frame.topThreat : null, sharedAlerts: frame.alerts };
+    }
+    function historicalTracks(now) {
+        const availability = aisAvailability(now);
+        return tracks.map(t => ({ id: t.id, historical: true, availability,
+            points: t.points.filter(p => p.t <= now && p.t >= now - t.retentionMs) }))
+            .filter(t => t.points.length);
+    }
+    function health(now) {
+        const status = path => frame.sensorError ? 'error' : statusOf(measurement(path, frame.sensors?.measurements?.[path], now));
+        return { navigation: status('navigation.position'), wind: status('environment.wind.speedApparent'),
+            depth: status('environment.depth.belowTransducer'), ais: aisAvailability(now) };
+    }
+    function state(now) {
+        return { version: 1, mode: 'live', sampledAt: frame.sampledAt, navigation: navigation(now),
+            environment: environment(now), ais: ais(now), alerts: frame.alerts, config, health: health(now) };
+    }
+    const copy = value => cloneValue(value);
+    function copyChanged(key, value) {
+        const previous = memo.get(key);
+        if (previous && previous.source === value) return previous.copy;
+        const result = copy(value);
+        memo.set(key, { source: value, copy: result });
+        return result;
+    }
+    function get(reader, fallback = null) {
+        const now = clock();
+        return available(now) ? copy(reader(now)) : fallback;
     }
     const api = Object.freeze({ version: 1,
-        getState: () => clone(state()),
-        getNavigation: () => clone(state()?.navigation ?? null),
-        getEnvironment: () => clone(state()?.environment ?? null),
-        getAis: () => clone(state()?.ais ?? null),
-        getTracks: () => clone(tracks()),
+        getState: () => get(state),
+        getNavigation: () => get(navigation),
+        getEnvironment: () => get(environment),
+        getAis: () => get(ais),
+        getTracks: () => get(historicalTracks, []),
         subscribe(listener) {
             if (typeof listener !== 'function') throw new TypeError('Listener must be a function');
             if (!active) return () => {};
@@ -89,9 +159,35 @@ function createRotevistaApi() {
             return () => listeners.delete(listener);
         },
     });
-    function tracks() {
-        return active && frame && Date.now() - frame.sampledAt <= 5000 ? frame.targets.filter(t => Array.isArray(t.trail) && t.trail.length)
-            .map(t => ({ id: t.id, points: t.trail })) : [];
+    function read(endpoint, query = {}) {
+        const now = clock();
+        if (!available(now)) return { status: 503, body: { error: 'Dash is unavailable' } };
+        if (endpoint === 'state') return { status: 200, body: copy(state(now)) };
+        if (endpoint === 'ais/tracks') {
+            const from = query.from === undefined ? 0 : parseInteger(query.from);
+            const to = query.to === undefined ? Number.MAX_SAFE_INTEGER : parseInteger(query.to);
+            const limit = query.limit === undefined ? 100 : parseInteger(query.limit);
+            if (![from, to, limit].every(Number.isSafeInteger) || from > to || limit < 1 || limit > 100)
+                return { status: 400, body: { error: 'Invalid track range or limit' } };
+            const selected = historicalTracks(now).filter(t => query.id === undefined || t.id === query.id)
+                .map(t => ({ ...t, points: t.points.filter(p => p.t >= from && p.t <= to).slice(-limit) }))
+                .filter(t => t.points.length);
+            return { status: 200, body: copy({ version: 1, tracks: selected }) };
+        }
+        if (endpoint === 'history') {
+            const { channel, from, to, limit } = query;
+            if (!CHANNELS.includes(channel)) return { status: 400, body: { error: 'Invalid history channel' } };
+            const start = from === undefined ? 0 : parseInteger(from), end = to === undefined ? Number.MAX_SAFE_INTEGER : parseInteger(to);
+            const max = limit === undefined ? 200 : parseInteger(limit);
+            if (![start, end, max].every(Number.isSafeInteger) || start > end || max < 1 || max > 1000)
+                return { status: 400, body: { error: 'Invalid history range or limit' } };
+            const points = (histories[channel] || []).filter(p => p.time >= start && p.time <= end).slice(-max);
+            return { status: 200, body: copy({ version: 1, channel, unit: channel === 'depth' ? 'm' : channel === 'twd' ? 'rad' : 'kn', points }) };
+        }
+        const readers = { navigation, environment, ais, alerts: () => frame.alerts, config: () => config, health };
+        if (Object.hasOwn(readers, endpoint))
+            return { status: 200, body: copy({ version: 1, sampledAt: frame.sampledAt, [endpoint]: readers[endpoint](now) }) };
+        return { status: 404, body: { error: 'Unknown endpoint' } };
     }
     return {
         start() {
@@ -101,53 +197,46 @@ function createRotevistaApi() {
         },
         update(input) {
             if (!active) return;
-            const targets = input.frame.targets || [];
-            frame = clone({ ...input.frame, targetCount: targets.length,
-                targets: targets.slice(0, 500).map(t => ({ ...t,
+            const f = input.frame;
+            // AIS replaces its result arrays after a processing pass. Copy them
+            // once per replacement, independently of the 1 Hz sensor clock.
+            if (targetSource !== f.targets) {
+                targetSource = f.targets;
+                targets = copy((f.targets || []).slice(0, 500).map(t => ({ ...t,
                     mmsi: typeof t.id === 'string' ? t.id.match(/(?:^|:)mmsi:(\d{9})$/i)?.[1] ?? null : null,
-                    trail: Array.isArray(t.trail) ? t.trail.slice(-100) : [] })) });
-            histories = clone(input.histories || {});
-            config = clone(input.config || {});
+                    positionKind: t.isProjected ? 'projected' : t.contactLost ? 'last-known' : 'reported',
+                    positionObservedAt: t.reportedAis?.position?.timestamp ?? null,
+                    positionSource: t.reportedAis?.position?.source ?? null,
+                    anchorCenterKind: t.anchorCenter ? 'estimated' : null,
+                    trailKind: 'historical',
+                    trail: Array.isArray(t.trail) ? t.trail.slice(-100) : [] })));
+            }
+            if (trackSource !== input.tracks) {
+                trackSource = input.tracks;
+                tracks = copy((input.tracks || []).slice(0, 500));
+            }
+            const { banner, ...alertMetadata } = f.alerts || {};
+            frame = { sampledAt: f.sampledAt, sensors: copy(f.sensors), sensorError: f.sensorError,
+                windReadings: copy(f.windReadings), motion: copy(f.motion), diagnostics: copy(f.diagnostics),
+                alerts: f.alerts ? { ...copy(alertMetadata), banner: copyChanged('banner', banner) } : f.alerts,
+                harborClusters: copyChanged('clusters', f.harborClusters), topThreat: copyChanged('threat', f.topThreat),
+                aisMaxAgeMs: f.aisMaxAgeMs, targetCount: (f.targets || []).length };
+            // Histories are private engine buffers. Only a bounded selection is
+            // copied when a reader requests it, within the same JS turn.
+            histories = input.histories || {};
+            config = copy(input.config || {});
             notify({ type: 'update', sampledAt: frame.sampledAt, version: 1 });
         },
         stop() {
             active = false;
             frame = null; histories = {}; config = {};
+            targetSource = trackSource = undefined; targets = []; tracks = [];
+            memo.clear();
             if (globalThis[KEY] === api) delete globalThis[KEY];
             notify({ type: 'stopped', version: 1 });
             listeners.clear();
         },
-        read(endpoint, query = {}) {
-            const s = state();
-            if (!s) return { status: 503, body: { error: 'Dash is unavailable' } };
-            if (endpoint === 'state') return { status: 200, body: clone(s) };
-            if (endpoint === 'ais/tracks') {
-                const parse = v => typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : NaN;
-                const from = query.from === undefined ? 0 : parse(query.from);
-                const to = query.to === undefined ? Number.MAX_SAFE_INTEGER : parse(query.to);
-                const limit = query.limit === undefined ? 100 : parse(query.limit);
-                if (![from, to, limit].every(Number.isSafeInteger) || from > to || limit < 1 || limit > 100)
-                    return { status: 400, body: { error: 'Invalid track range or limit' } };
-                const selected = tracks().filter(t => query.id === undefined || t.id === query.id)
-                    .map(t => ({ id: t.id, points: t.points.filter(p => p.t >= from && p.t <= to).slice(-limit) }))
-                    .filter(t => t.points.length);
-                return { status: 200, body: clone({ version: 1, tracks: selected }) };
-            }
-            if (['navigation', 'environment', 'ais', 'alerts', 'config', 'health'].includes(endpoint))
-                return { status: 200, body: clone({ version: 1, sampledAt: s.sampledAt, [endpoint]: s[endpoint] }) };
-            if (endpoint === 'history') {
-                const { channel, from, to, limit } = query;
-                if (!CHANNELS.includes(channel)) return { status: 400, body: { error: 'Invalid history channel' } };
-                const parse = v => typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : NaN;
-                const start = from === undefined ? 0 : parse(from), end = to === undefined ? Number.MAX_SAFE_INTEGER : parse(to);
-                const max = limit === undefined ? 200 : parse(limit);
-                if (![start, end, max].every(Number.isSafeInteger) || start > end || max < 1 || max > 1000)
-                    return { status: 400, body: { error: 'Invalid history range or limit' } };
-                const points = (histories[channel] || []).filter(p => p.time >= start && p.time <= end).slice(-max);
-                return { status: 200, body: clone({ version: 1, channel, unit: channel === 'depth' ? 'm' : channel === 'twd' ? 'rad' : 'kn', points }) };
-            }
-            return { status: 404, body: { error: 'Unknown endpoint' } };
-        },
+        read,
         interface: api,
     };
 }
@@ -158,12 +247,11 @@ function statusOf(m) {
 
 function registerApiRoutes(app, service) {
     for (const endpoint of ['state', 'navigation', 'environment', 'ais', 'ais/tracks', 'history', 'alerts', 'config', 'health']) {
-        app.get(`${BASE}/${endpoint}`, (req, res) => {
+        app.get(BASE + '/' + endpoint, (req, res) => {
             res.header('Cache-Control', 'no-store');
             const result = service.read(endpoint, req.query || {});
             return res.status(result.status).json(result.body);
         });
     }
 }
-
 module.exports = { createRotevistaApi, registerApiRoutes, BASE };

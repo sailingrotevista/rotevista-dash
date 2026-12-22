@@ -8,7 +8,7 @@
   const MODEL_END = Date.UTC(2030, 0, 1);
   const cache = new WeakMap();
   const radians = degrees => degrees * Math.PI / 180;
-  return function resolveDeclination(raw, now) {
+  function resolveDeclination(raw, now) {
     const p = raw['navigation.position'];
     if (!p || !Number.isFinite(p.latitude) || !Number.isFinite(p.longitude) ||
         Math.abs(p.latitude) > 90 || Math.abs(p.longitude) > 180 ||
@@ -29,5 +29,6 @@
     const value = Number.isFinite(degrees) ? radians(degrees) : null;
     cache.set(raw, { day, lat: p.latitude, lon: p.longitude, value });
     return value;
-  };
+  }
+  return Object.assign(resolveDeclination, { model: 'WMM-2025', expiresAt: MODEL_END });
 });

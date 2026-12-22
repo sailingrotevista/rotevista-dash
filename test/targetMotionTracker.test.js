@@ -74,8 +74,10 @@ test('engine connects the real harbor detector, tolerates an isolated speed spik
   const jitter=run(30,5,1.2);assert.equal(jitter.isMoving,false);assert.equal(jitter.isProjected,false);
   const departure=run(60,60,.6);
   assert.equal(departure.isMoving,true);assert.equal(departure.isMoored,false);assert.ok(departure.trail.length>0);
+  const observed=f.engine.getApiTracks()[0].points;
   clock+=15000;f.engine.process();const projected=f.engine.getNearbyVessels()[0];
   assert.equal(projected.isProjected,true);assert.equal(projected.lastPositionTime,departure.lastPositionTime);
+  assert.deepEqual(f.engine.getApiTracks()[0].points,observed,'projection never creates a fix');
  }finally{Date.now=original;}
 });
 
@@ -119,4 +121,24 @@ test('own initial rest still requires three distinct fixes and area displacement
   assert.equal(tracker.get('self',1000,900000).motionState,'STATIONARY');
   assert.equal(observeOwn(fix(2,threshold+1,3)).motionState,'MOVING');
  }
+});
+
+test('stationary AIS exposes real historical fixes without adding rereads or projections',()=>{
+ const original=Date.now;const f=fixture();let clock=f.start;Date.now=()=>clock;
+ try {
+  for(const seconds of [0,30,60]){
+   clock=f.start+seconds*1000;f.set(seconds,seconds/30,0);f.engine.process();
+  }
+  const target=f.engine.getNearbyVessels()[0];
+  assert.equal(target.isMoving,false);
+  assert.deepEqual(target.trail,[],'legacy stationary trail remains unchanged');
+  const points=f.engine.getApiTracks()[0].points;
+  assert.deepEqual(points.map(p=>p.t),[f.start,f.start+30000,f.start+60000]);
+  clock+=30000;f.engine.process();
+  assert.deepEqual(f.engine.getApiTracks()[0].points,points);
+  const tracker=f.engine.motionTracker;
+  tracker.update('boat',{lat:37,lon:14,t:clock,sourceTime:clock,isProjected:true},
+   {now:clock,historyMs:1800000});
+  assert.deepEqual(tracker.getObservedTrail('boat',clock,1800000),points);
+ } finally {Date.now=original;}
 });

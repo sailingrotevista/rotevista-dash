@@ -214,6 +214,7 @@ test('plugin distributes only DerivedData GPS, blocks raw bypass and clears posi
             updateWindEvidence() {}
             updateOwnGeometry() { return false; }
             getNearbyVessels() { return []; }
+            getApiTracks() { return []; }
             getHarborClusters() { return []; }
             getOwnMotion() { return null; }
             getApiDiagnostics() { return { status: 'INITIALIZING' }; }
