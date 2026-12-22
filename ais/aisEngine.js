@@ -152,6 +152,14 @@ class AisEngine {
         };
     }
 
+    // Read the last completed processing pass without advancing motion tracking.
+    getApiDiagnostics() {
+        const { status, myGps, vesselsCount, extractionMethod, lastRun, lastError } = this.aisDiagnostics;
+        return { status, myGps, vesselsCount, extractionMethod, lastRun, hasError: Boolean(lastError),
+            ownShipGeometry: this.getOwnGeometry(), cacheCount: Object.keys(this.aisPersistentCache).length,
+            nearbyCount: this.lastNearbyVessels.length };
+    }
+
     getPersistentCache() {
         return this.aisPersistentCache;
     }

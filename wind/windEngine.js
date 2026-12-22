@@ -19,7 +19,7 @@ const { awsMaxAgeMs, awaMaxAgeMs, twsNativeMaxAgeMs, twaNativeMaxAgeMs, trueWind
 // COSTANTI DI SVILUPPO (DEVELOPER CONFIG)
 // ==========================================================================
 
-function resolveHeading(raw, timestamps, now, policy, allowCog = true, normalizedSog, normalizedAngles) {
+function resolveHeading(raw, timestamps, now, policy, allowCog = true, normalizedSog, normalizedAngles, onResolve = () => {}) {
   const fresh = (path, age) => {
     if (normalizedAngles && Object.prototype.hasOwnProperty.call(normalizedAngles,path)) return normalizedAngles[path];
     const value = raw[path], time = timestamps[path];
@@ -30,16 +30,23 @@ function resolveHeading(raw, timestamps, now, policy, allowCog = true, normalize
   const magnetic = fresh('navigation.headingMagnetic', policy.headingMaxAgeMs);
   if (magnetic !== null) {
     const variation = resolveDeclination(raw, now);
-    if (variation !== null) return (magnetic + variation + Math.PI * 2) % (Math.PI * 2);
+        if (variation !== null) {
+          onResolve(['navigation.headingMagnetic', 'navigation.magneticVariation']);
+          return (magnetic + variation + Math.PI * 2) % (Math.PI * 2);
+        }
   }
-  if (trueHeading !== null) return trueHeading;
+    if (trueHeading !== null) { onResolve(['navigation.headingTrue']); return trueHeading; }
   if (!allowCog) return null;
   const cog = fresh('navigation.courseOverGroundTrue', policy.headingMaxAgeMs);
   const rawSog = raw['navigation.speedOverGround'], time = timestamps['navigation.speedOverGround'];
   const legacySog = Number.isFinite(rawSog) && rawSog >= 0 && rawSog <= 25.72 &&
     Number.isFinite(time) && now-time >= 0 && now-time < policy.boatSpeedMaxAgeMs ? rawSog : null;
   const sog = normalizedSog === undefined ? legacySog : normalizedSog;
-  return cog !== null && sog !== null && sog > 0.77 ? cog : null;
+    if (cog !== null && sog !== null && sog > 0.77) {
+        onResolve(['navigation.courseOverGroundTrue', 'navigation.speedOverGround']);
+        return cog;
+    }
+    return null;
 }
 
 class WindEngine {
@@ -266,12 +273,8 @@ class WindEngine {
         } else raw[path] = val;
     }
 
-    // A single clock samples current valid values; unrelated deltas never add
-    // repeated samples or change a channel's weight in the history bucket.
-    sampleHistory(now = Date.now()) {
-        if (!Number.isFinite(now) || (this.lastHistorySampleTime !== null && now-this.lastHistorySampleTime < 1000)) return false;
-        this.lastHistorySampleTime = now;
-        this.freezeCompletedRadarSlots(now);
+    // Shared by history sampling and the read-only API.
+    getWindReadings(now = Date.now()) {
         const raw = this.raw, times = this.getRawTimes();
         const normalizedAngles = this.normalizedAnglesManaged ? this.getNormalizedAngles(now) : undefined;
         const fresh = (path, maxAge, valid) => {
@@ -287,7 +290,8 @@ class WindEngine {
         const aws = this.normalizedAwsManaged ? this.getNormalizedAws(now) : fresh('environment.wind.speedApparent',awsMaxAgeMs,value => value >= 0 && value <= 51.44);
         const awa = fresh('environment.wind.angleApparent',awaMaxAgeMs,angle);
         const cog = fresh('navigation.courseOverGroundTrue',headingMaxAgeMs,angle);
-        const heading = resolveHeading(raw,times,now,windDataPolicy,true,this.normalizedSogManaged ? sog : undefined,normalizedAngles);
+        let headingPaths = [], compassPaths = [];
+        const heading = resolveHeading(raw,times,now,windDataPolicy,true,this.normalizedSogManaged ? sog : undefined,normalizedAngles,p=>{headingPaths=p;});
         const measuredSpeed = stw !== null && !(sog !== null && sog > 0.77 && stw < 0.25) ? stw : sog;
         let twa = fresh('environment.wind.angleTrueWater',twaNativeMaxAgeMs,angle);
         if (twa === null && aws !== null && awa !== null) {
@@ -295,10 +299,34 @@ class WindEngine {
             if (Math.hypot(x,y) > trueWindDirectionMinSpeedMps) twa = Math.atan2(y,x);
         }
         const tws = resolveTws(raw,times,now,windDataPolicy,this.normalizedSogManaged ? sog : undefined,this.normalizedAwsManaged ? aws : undefined,this.normalizedStwManaged ? stw : undefined,this.normalizedTwsManaged ? this.getNormalizedTws(now) : undefined,normalizedAngles?.['environment.wind.angleApparent']);
-        const compass = resolveHeading(raw,times,now,windDataPolicy,false,this.normalizedSogManaged ? sog : undefined,normalizedAngles);
+        const compass = resolveHeading(raw,times,now,windDataPolicy,false,this.normalizedSogManaged ? sog : undefined,normalizedAngles,p=>{compassPaths=p;});
         const nativeTwd = fresh('environment.wind.directionTrue',twdNativeMaxAgeMs,angle);
         const twd = twa !== null && compass !== null ? compass+twa : nativeTwd !== null ? nativeTwd :
             twa !== null && heading !== null ? heading+twa : null;
+        const nativeTwa = fresh('environment.wind.angleTrueWater',twaNativeMaxAgeMs,angle);
+        const speedPath = stw !== null && !(sog !== null && sog > 0.77 && stw < 0.25)
+            ? 'navigation.speedThroughWater' : sog !== null ? 'navigation.speedOverGround' : null;
+        const apparentPaths = ['environment.wind.speedApparent','environment.wind.angleApparent', ...(speedPath ? [speedPath] : [])];
+        const twaPaths = nativeTwa !== null ? ['environment.wind.angleTrueWater'] : apparentPaths;
+        const twdPaths = twa !== null && compass !== null ? [...twaPaths,...compassPaths]
+            : nativeTwd !== null ? ['environment.wind.directionTrue']
+            : [...twaPaths,...headingPaths];
+        return { stw, sog, depth, aws, awa, cog, heading, twa, tws, twd, nativeTwa,
+            derived: { speedTrue: this.getNormalizedTws(now) === null,
+                angleTrueWater: nativeTwa === null,
+                directionTrue: (twa !== null && compass !== null) || (nativeTwd === null && twa !== null && heading !== null) },
+            dependencies: { speedTrue: apparentPaths, angleTrueWater: twaPaths, directionTrue: twdPaths },
+            nativeTws: this.normalizedTwsManaged ? this.getNormalizedTws(now) : null,
+            nativeTwd };
+    }
+
+    // A single clock samples current valid values; unrelated deltas never add
+    // repeated samples or change a channel's weight in the history bucket.
+    sampleHistory(now = Date.now()) {
+        if (!Number.isFinite(now) || (this.lastHistorySampleTime !== null && now-this.lastHistorySampleTime < 1000)) return false;
+        this.lastHistorySampleTime = now;
+        this.freezeCompletedRadarSlots(now);
+        const { stw, sog, depth, aws, awa, cog, heading, twa, tws, twd } = this.getWindReadings(now);
         for (const [channel,value] of [['stw',stw],['sog',sog],['depth',depth],['aws',aws],['tws',tws],
             ['vmg',this.getDerivedVmg(now)]]) {
             if (value !== null) this.manageHistory(channel,channel==='depth' ? value : value*1.94384,now);

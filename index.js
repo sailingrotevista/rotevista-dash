@@ -54,6 +54,7 @@ module.exports = function (app) {
     let unsubscribes = [];
     let pruneInterval = null; // Timer in background per la potatura automatica dei sensori spenti
     let sharedAlertInterval = null;
+    let warmupTimer = null;
     let aisInterval = null;   // Timer in background per il motore cinematico AIS (15s)
     const collisionPipeline = new CollisionPipeline();
     const harborDetector = new HarborDetector();
@@ -77,6 +78,8 @@ module.exports = function (app) {
     });
 
     const { DashboardSession, registerDashboardRoutes } = require('./session/dashboardSession');
+    const { createRotevistaApi, registerApiRoutes } = require('./api/rotevistaApiV1');
+    const apiService = createRotevistaApi();
     const readDashboardLive = () => {
         const sensorData = sensorDerivedData.getSnapshot();
         const measurements = sensorData?.measurements || {};
@@ -106,6 +109,7 @@ module.exports = function (app) {
         // Reset legacy thresholds once, then preserve subsequent user edits.
         const prepared = prepareCollisionConfig(options || {});
         currentConfig = prepared.config;
+        apiService.start();
         if (prepared.migrated && typeof app.savePluginOptions === 'function') {
             app.savePluginOptions(currentConfig, error => {
                 if (error) app.error(`Could not persist AIS threshold migration: ${error.message || error}`);
@@ -126,6 +130,7 @@ module.exports = function (app) {
             
         // 2. Registra le rotte API solo la prima volta (Abilitate per CORS remoto)
         if (!routeRegistered) {
+            registerApiRoutes(app, apiService);
             registerDashboardRoutes((method,path,handlers) => app[method.toLowerCase()](path,...(Array.isArray(handlers)?handlers:[handlers])),dashboardSession);
             app.get('/rotevista-live-input', (_req,res) => {res.header('Cache-Control','no-store');res.json(readDashboardLive());});
             app.get('/rotevista-config', (req, res) => {
@@ -246,6 +251,7 @@ module.exports = function (app) {
         if (sharedAlertInterval) clearInterval(sharedAlertInterval);
         sharedAlertInterval = setInterval(() => {
             const now = Date.now();
+            let sensorError = false;
             try {
                 const snapshot = sensorNormalizer.tick(now);
                 if (snapshot) {
@@ -260,6 +266,7 @@ module.exports = function (app) {
                     windEngine.applyDerivedVmg(derived.derived.vmg);
                 }
             } catch (error) {
+                sensorError = true;
                 windEngine.applyNormalizedPosition(null, now);
                 windEngine.applyNormalizedSog(null, now);
                 windEngine.applyNormalizedAws(null, now);
@@ -274,9 +281,25 @@ module.exports = function (app) {
             dashboardSession.tick(now);
             // Publish the same Live state to legacy clients without evaluating it again.
             aisEngine.publishSharedAlerts(now, false);
+            apiService.update({
+                frame: {
+                    sampledAt: now, sensors: sensorError ? null : sensorDerivedData.getSnapshot(), sensorError,
+                    targets: aisEngine.getNearbyVessels(),
+                    diagnostics: aisEngine.getApiDiagnostics(),
+                    windReadings: sensorError ? null : windEngine.getWindReadings(now),
+                    motion: dashboardSession.liveOwnMotion || null,
+                    alerts: aisEngine.sharedAlerts.snapshot(now),
+                    harborClusters: aisEngine.getHarborClusters(),
+                    topThreat: aisEngine.getTopThreat(),
+                },
+                histories: windEngine.getHistories(),
+                config: { historyMinutes: currentConfig.graphs?.historyMinutes ?? null,
+                    dashboardMode: dashboardSession.mode, propulsionMode: dashboardSession.propulsionMode },
+            });
         }, 1000);
         aisInterval = setInterval(() => aisEngine.process(), intervalMs);
-        setTimeout(() => aisEngine.process(), 1000); // Primo calcolo a caldo entro 1s
+        if (warmupTimer) clearTimeout(warmupTimer);
+        warmupTimer = setTimeout(() => aisEngine.process(), 1000); // Primo calcolo a caldo entro 1s
         // Inizializza la cache cartografica locale LRU su disco per Cerbo GX
         initTileCache();
     };
@@ -285,6 +308,9 @@ module.exports = function (app) {
         * plugin.stop: Chiamato quando il plugin viene disattivato.
         */
     plugin.stop = function () {
+        apiService.stop();
+        if (warmupTimer) clearTimeout(warmupTimer);
+        warmupTimer = null;
         signalKReceiver.stop();
         if (sharedAlertInterval) clearInterval(sharedAlertInterval);
         sharedAlertInterval = null;

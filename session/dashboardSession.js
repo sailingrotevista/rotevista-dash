@@ -66,6 +66,7 @@ class DashboardSession {
             harborDetector:{ getAreaAtPosition:(lat,lon)=>getAreaAtPositionFromAreas(lat,lon,this.liveAreaContext.areas,this.liveAreaContext.evaluatedAt) },
         }));
         const liveMotion=live.ownMotion || this.ownMotionState.update(raw,live.rawTimes || {},clusters,now,live.positionMeasurement?.expiresAt);
+        this.liveOwnMotion=liveMotion;
         let ownMotion=liveMotion;
         let own=liveOwn;
         if (this.mode==='mixed' && (live.normalizedPosition===true || Number.isFinite(live.rawTimes?.['navigation.position'])) && !gpsPositionFresh(live.rawTimes?.['navigation.position'],now,live.positionMeasurement?.expiresAt,30000)) own=null;

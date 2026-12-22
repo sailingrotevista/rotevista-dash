@@ -1,5 +1,12 @@
 # Changes
 
+## 10.0.0-beta.1 — 2026-12-22
+
+- Add versioned read-only HTTP and in-process APIs for Rotevista integrations, including Anchor Watch.
+- Expose live navigation, environment, AIS, tracks, history, alerts and service health with measurement provenance.
+- Preserve legacy endpoints and migrate the dashboard AIS read to the new API with a fallback.
+- Document the integration contract and add API lifecycle, validity and compatibility tests.
+
 ## 9.6.2 — 2026-12-10
 
 - Add a test command and Signal K CI workflow, and include release notes and product screenshots in the npm package.

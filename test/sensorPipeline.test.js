@@ -195,6 +195,8 @@ test('plugin distributes only DerivedData GPS, blocks raw bypass and clears posi
         './wind/windEngine': { WindEngine: class {
             getRaw() { return production.raw; }
             getRawTimes() { return {}; }
+            getWindReadings() { return null; }
+            getHistories() { return {}; }
             processIncomingDelta(path, value, time) { production.writes.push({ path, value, time });production.raw[path] = value; }
             applyNormalizedPosition(measurement) { production.writes.push({normalized:true,measurement});production.raw[path] = measurement?.valid ? measurement.value : null; }
             applyDerivedVmg(measurement) { production.vmg=measurement; }
@@ -207,13 +209,15 @@ test('plugin distributes only DerivedData GPS, blocks raw bypass and clears posi
             sampleHistory() { production.samples++; }
         } },
         './ais/aisEngine': { AisEngine: class {
-            constructor() { this.sharedAlerts = {}; }
+            constructor() { this.sharedAlerts = { snapshot() { return {}; } }; }
             refreshOwnGeometry() {}
             updateWindEvidence() {}
             updateOwnGeometry() { return false; }
             getNearbyVessels() { return []; }
             getHarborClusters() { return []; }
             getOwnMotion() { return null; }
+            getApiDiagnostics() { return { status: 'INITIALIZING' }; }
+            getTopThreat() { return null; }
             publishSharedAlerts() {}
         } },
         './sensors/SensorNormalizer': { SensorNormalizer: class extends SensorNormalizer { constructor() { super();latestNormalizer = this; } } },
@@ -256,6 +260,15 @@ test('plugin distributes only DerivedData GPS, blocks raw bypass and clears posi
     assert.equal(frame.normalizedPosition,true);
     assert.equal(frame.positionMeasurement.timestamp,now);
     assert.equal(frame.measurements,undefined);
+    const api = globalThis[Symbol.for('sailingrotevista.dash.api.v1')];
+    let navigation;
+    routes.get('/rotevista/api/v1/navigation')({ query: {} }, {
+        header() {}, status() { return this; }, json(value) { navigation = value.navigation; },
+    });
+    assert.deepEqual(navigation, api.getNavigation());
+    assert.deepEqual(navigation.position.value, position);
+    for (const route of ['/rotevista-ais', '/rotevista-history', '/rotevista-config', '/rotevista-live-input'])
+        assert.ok(routes.has(route), route);
     for (const [sensorPath,name] of [
         ['navigation.speedThroughWater','Stw',2],
         ['environment.wind.speedTrue','Tws',8],
@@ -275,6 +288,7 @@ test('plugin distributes only DerivedData GPS, blocks raw bypass and clears posi
     normalTick();assert.equal(production.samples,2);assert.equal(sessionTicks,2);
     assert.equal(production.raw[path],null);
     plugin.stop();assert.equal(intervals.size,0);assert.equal(subscriptionStops,2);
+    assert.equal(globalThis[Symbol.for('sailingrotevista.dash.api.v1')],undefined);
 });
 
 test('score exposes independent historical contributions without inventing GNSS accuracy', () => {

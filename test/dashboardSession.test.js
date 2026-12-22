@@ -4,6 +4,14 @@ const {DashboardSession,registerDashboardRoutes}=require('../session/dashboardSe
 const input=()=>({raw:{'navigation.position':{latitude:36,longitude:14},'navigation.speedOverGround':2,'navigation.courseOverGroundTrue':1,'navigation.headingTrue':1},
  targets:[{id:'real',name:'REAL',risk:'GREY',lat:36.01,lon:14,dist:1000}],harborClusters:[],config:{}});
 
+test('live motion remains available independently of dashboard simulation',()=>{
+ const motion={status:'LIVE_TEST',valid:true};
+ const session=new DashboardSession({readLive:()=>({...input(),ownMotion:motion}),now:1000});
+ session.setMode('simulation',2000);
+ assert.deepEqual(session.liveOwnMotion,motion);
+ assert.notEqual(session.snapshot().ownMotion.status,motion.status);
+});
+
 test('all clients receive one generated scenario and joining does not reset motion or banner',()=>{
  const session=new DashboardSession({readLive:input,now:1000});session.setMode('simulation',2000);
  const first=structuredClone(session.snapshot());const generation=first.generation;

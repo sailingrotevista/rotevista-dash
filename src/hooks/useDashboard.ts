@@ -1261,9 +1261,15 @@ export function useDashboard() {
 
     const fetchAisTargets = () => {
       if (!isDisposed && storeRef.current.hasEverConnectedToSignalK) {
-        fetch('/rotevista-ais')
+        (import.meta.env.DEV
+          ? fetch('/rotevista-ais')
+          : fetch('/rotevista/api/v1/ais').then(response =>
+              response.status === 404 || !response.headers.get('content-type')?.includes('application/json')
+                ? fetch('/rotevista-ais')
+                : response))
           .then(res => (res.ok ? res.json() : null))
-          .then(d => {
+          .then(payload => {
+            const d = payload?.ais ?? payload;
             if (d) {
               if (Array.isArray(d.targets)) processIncomingData('environment.ais_targets', d.targets);
               if (Array.isArray(d.harborClusters)) processIncomingData('environment.harbor_clusters', d.harborClusters);
