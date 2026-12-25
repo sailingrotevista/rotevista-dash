@@ -1,10 +1,10 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const paths=require('../shared/angularSensorPaths.json');
-const {AngleNormalizer}=require('../sensors/sensorNormalizer/AngleNormalizer');
-const {SignalKReceiver}=require('../sensors/SignalKReceiver');
-const {SensorNormalizer}=require('../sensors/SensorNormalizer');
-const {SensorDerivedData}=require('../sensors/SensorDerivedData');
+const {AngleNormalizer}=require('../sensors/02_select/sensorNormalizer/AngleNormalizer');
+const {SignalKReceiver}=require('../sensors/01_receive/SignalKReceiver');
+const {SensorNormalizer}=require('../sensors/02_select/SensorNormalizer');
+const {SensorDerivedData}=require('../sensors/04_derive/SensorDerivedData');
 const {WindEngine}=require('../wind/windEngine');
 const {DashboardSession}=require('../session/dashboardSession');
 const {feedWindInput}=require('./helpers/feedWindInput');

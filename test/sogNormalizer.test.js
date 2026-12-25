@@ -1,9 +1,9 @@
 const {feedWindInput}=require('./helpers/feedWindInput');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {SogNormalizer}=require('../sensors/sensorNormalizer/SogNormalizer');
-const {SensorNormalizer}=require('../sensors/SensorNormalizer');
-const {SensorDerivedData}=require('../sensors/SensorDerivedData');
+const {SogNormalizer}=require('../sensors/02_select/sensorNormalizer/SogNormalizer');
+const {SensorNormalizer}=require('../sensors/02_select/SensorNormalizer');
+const {SensorDerivedData}=require('../sensors/04_derive/SensorDerivedData');
 const {WindEngine}=require('../wind/windEngine');
 const {DashboardSession}=require('../session/dashboardSession');
 const P='navigation.speedOverGround',start=1800000000000;

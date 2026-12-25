@@ -4,22 +4,25 @@ Stato: migrazione della posizione GPS propria collegata il 26 ottobre 2026. Sens
 
 ## Confini dei moduli
 
-I tre stadi sono raccolti nella cartella `sensors/`; la logica GPS è in [sensorNormalizer/GpsNormalizer.js](../sensors/sensorNormalizer/GpsNormalizer.js), coordinata da SensorNormalizer; i test restano nella cartella comune `test/`.
+Le quattro fasi sono raccolte nella cartella `sensors/` e orchestrate da `SensorPipeline.js`; la logica GPS è in [sensorNormalizer/GpsNormalizer.js](../sensors/02_select/sensorNormalizer/GpsNormalizer.js), coordinata da SensorNormalizer; i test restano nella cartella comune `test/`.
 
 ```text
 Signal K (tutte le sorgenti disponibili, frequenza originale)
   → SignalKReceiver
-  → SensorNormalizer
-  → snapshot a 1 Hz
-  → SensorDerivedData
+  → SensorPipeline a 1 Hz
+      → SignalKPositionPriority + SensorNormalizer
+      → VesselPositionResolver
+      → SensorDerivedData
   → WindEngine (GPS e scalari normalizzati) → AIS / motion tracker / frame → GUI
 ```
 
-- [SignalKReceiver](../sensors/SignalKReceiver.js): adattatore di ingresso. Acquisisce AWS, STW, TWS ricevuto, profondità e posizione propria con contesto opzionale della stessa sorgente: SOG, COG vero, metodo GNSS, integrità, HDOP e satelliti, alla frequenza originale. Inoltra percorso, valore, identità e metadati della sorgente, timestamp originale e istante di ricezione. Non conserva uno storico, non sceglie sorgenti, non media e non attribuisce “adesso” a un timestamp mancante. Le posizioni degli altri target sono escluse.
-- [SensorNormalizer](../sensors/SensorNormalizer.js): conserva lo storico breve per sorgente, valida coordinate e tempi, valuta continuità/cadenza, sceglie una sorgente con lock/failover e produce al massimo uno snapshot ogni secondo. Tutte le scelte sono locali al server e in RAM.
-- [SensorDerivedData](../sensors/SensorDerivedData.js): copia le misure ricevute senza cambiare valore, validità, sorgente o timestamp e produce VMG separatamente in derived.vmg. Gli altri calcoli e ripieghi Wind non sono ancora trasferiti. Il modulo non invia messaggi Signal K; index trasferisce la sua posizione selezionata allo store Wind.
+- [SignalKReceiver](../sensors/01_receive/SignalKReceiver.js): adattatore di ingresso. Acquisisce AWS, STW, TWS ricevuto, profondità e posizione propria con contesto opzionale della stessa sorgente: SOG, COG vero, metodo GNSS, integrità, HDOP e satelliti, alla frequenza originale. Inoltra percorso, valore, identità e metadati della sorgente, timestamp originale e istante di ricezione. Non conserva uno storico, non sceglie sorgenti, non media e non attribuisce “adesso” a un timestamp mancante. Le posizioni degli altri target sono escluse.
+- [SensorNormalizer](../sensors/02_select/SensorNormalizer.js): conserva lo storico breve per sorgente, valida coordinate e tempi, valuta continuità/cadenza, sceglie una sorgente con lock/failover e produce al massimo uno snapshot ogni secondo. Prima della selezione GPS, SensorPipeline verifica per ogni candidata fresca se la configurazione Signal K permette di ricavarne il CCRP con dimensioni, offset e prua sincronizzata quando necessari. Se esistono candidate con CCRP verificato, priorità e isteresi si applicano solo a queste. Altrimenti resta selezionabile il miglior fix GPS raw, etichettato `antenna` o `unverified`; non viene spacciato per centro barca. Tutte le scelte sono locali al server e in RAM.
+- [VesselPositionResolver](../sensors/03_resolve_position/VesselPositionResolver.js): verifica ogni candidata e ricava il CCRP, la prua e l'ingombro. [GpsTrajectoryGuard](../sensors/03_resolve_position/GpsTrajectoryGuard.js) controlla la traiettoria del CCRP per sorgente prima della selezione per priorità. SensorPipeline conserva il fix originale in `rawValue`, il CCRP precedente al filtro in `vesselReference.rawCenter` e usa il CCRP stabilizzato come posizione operativa. Una sorgente già corretta al CCRP resta un centro valido anche senza dimensioni: prua e ingombro rimangono indisponibili. Se nessuna sorgente consente un CCRP verificato, un fix antenna valido resta disponibile per la navigazione con `status: PROVISIONAL_REFERENCE`; `vesselReference.valid` resta falso. Un salto sospetto resta invece in attesa. I campi generici `sensors.gps.fromBow/fromCenter` non vengono attribuiti automaticamente a ogni antenna. `GpsCenterStabilizer` applica una EMA al solo centro verificato, usando soltanto la SOG GNSS della sorgente selezionata; la prua viene ricalcolata dal centro stabilizzato.
+- [GpsTrajectoryGuard](../sensors/03_resolve_position/GpsTrajectoryGuard.js): mantiene per ogni sorgente fino a 20 secondi di CCRP accettati. Un punto lontano dalla traiettoria resta sospeso e non entra nella selezione né nella EMA; il ritorno alla traiettoria precedente lo scarta, mentre tre fix consecutivi coerenti confermano una nuova traiettoria. Il controllo raw dei salti in GpsNormalizer resta un primo filtro indipendente. Durante la conferma la posizione operativa può risultare temporaneamente non disponibile; i timestamp dei fix non vengono rinnovati.
+- [SensorDerivedData](../sensors/04_derive/SensorDerivedData.js): copia lo snapshot preparato da SensorPipeline e produce VMG separatamente in derived.vmg. Gli altri calcoli e ripieghi Wind non sono ancora trasferiti. Il modulo non invia messaggi Signal K; SensorPipeline trasferisce la posizione operativa allo store Wind.
 
-La connessione di ingresso è in `index.js`; il timer esistente a 1 Hz elabora il ramo parallelo. Gli errori di questo ramo invalidano la posizione operativa, senza interrompere gli altri sensori. Sottoscrizione propria idempotente e rimossa a stop del plugin. Nessun riavvio o modifica alle configurazioni di Signal K per attivare test automatici.
+La connessione di ingresso è in `index.js`; il timer esistente a 1 Hz chiama SensorPipeline. Gli errori del ciclo invalidano la posizione operativa, senza interrompere gli altri sensori. Sottoscrizione propria idempotente e rimossa a stop del plugin. Nessun riavvio o modifica alle configurazioni di Signal K per attivare test automatici.
 
 ## Contratto in ingresso
 
@@ -47,8 +50,8 @@ Validità fisica, freschezza e selezione restano in GpsNormalizer. SensorDerived
 - Coordinate finite, latitudine entro ±90°, longitudine entro ±180°; zero è un valore valido.
 - Identità sorgente e timestamp obbligatori, non futuro. Un report già vecchio di almeno 4 minuti all’arrivo non viene acquisito come nuova osservazione utilizzabile.
 - Ordinamento separato per sorgente; duplicati e replay non aggiungono osservazioni. Un null allo stesso timestamp revoca il fix e non può essere annullato da un replay.
-- Salti della stessa sorgente: tolleranza 25 m più spazio percorribile a 80 kn, per intervalli non oltre 30 secondi. Un salto rifiutato o un reset entra nello storico di affidabilità.
-- No GPS, Error o integrità Unsafe recenti della stessa sorgente escludono il candidato. La mancata disponibilità di qualità opzionale non equivale a qualità zero.
+- Salti della stessa sorgente: tolleranza 25 m ridotta da HDOP recente, più spazio percorribile a 15 kn, per intervalli non oltre 30 secondi. Un salto isolato è rifiutato; cinque fix anomali consecutivi entro 12 secondi e 10 m fra loro confermano una nuova posizione. I rifiuti restano nello storico di affidabilità.
+- No GPS, No Fix, Error, integrità Unsafe o meno di quattro satelliti recenti della stessa sorgente escludono il candidato. La mancata disponibilità di qualità opzionale non equivale a qualità zero.
 
 ### Freschezza e scadenza dinamica
 
@@ -94,7 +97,7 @@ Lo snapshot contiene sampledAt e measurements['navigation.position']: value, val
 - I frame live/mixed espongono positionMeasurement. La GUI traduce timestamp e scadenza dall’orologio del server a quello locale usando la stessa differenza; null invalida subito. Prua, SOG e gli altri sensori mantengono le proprie scadenze.
 - Modalità mista: posizione sintetica mai inventata; il limite GPS è quello del Normalizer, non un ulteriore limite fisso di 30 secondi. Server precedenti senza metadati conservano il ripiego legacy.
 - GUI/debug e consumatori senza expiresAt mantengono compatibilità con il limite fisso precedente; la simulazione pura mantiene i propri fix sintetici.
-- Nessuna media fra coordinate di sorgenti diverse e nessuna proiezione creata dal Normalizer. Offset fra antenne ignorati per decisione concordata: il cambio sorgente può introdurre una discontinuità.
+- Nessuna media fra sorgenti diverse. Il filtro del CCRP usa alpha 0,15 fino a 1 kn e 0,65 da 3 kn, scalato per il tempo fra fix; senza SOG contemporanea usa la risposta rapida. Un fix ripetuto non aggiorna la media. Il filtro riparte dal nuovo CCRP dopo un cambio sorgente, un intervallo oltre 10 secondi o una separazione oltre 50 m. Il cambio sorgente può quindi introdurre una discontinuità, segnalata da `sourceChanged`; non si applica un trasferimento morbido fra antenne.
 
 ### Verifiche
 
@@ -104,7 +107,7 @@ Lo snapshot contiene sampledAt e measurements['navigation.position']: value, val
 
 ## Prima migrazione SOG — 27 ottobre 2026
 
-`SignalKReceiver` acquisisce già navigation.speedOverGround di tutte le sorgenti a frequenza nativa. SensorNormalizer inoltra la SOG sia al contesto GPS sia al nuovo [SogNormalizer](../sensors/sensorNormalizer/SogNormalizer.js). Snapshot comune a 1 Hz e passaggio invariato in SensorDerivedData.
+`SignalKReceiver` acquisisce già navigation.speedOverGround di tutte le sorgenti a frequenza nativa. SensorNormalizer inoltra la SOG sia al contesto GPS sia al nuovo [SogNormalizer](../sensors/02_select/sensorNormalizer/SogNormalizer.js). Snapshot comune a 1 Hz e passaggio invariato in SensorDerivedData.
 
 ### Controlli e selezione
 
@@ -130,7 +133,7 @@ Verifiche: [SOG e lock](../test/sogNormalizer.test.js), [storico SOG](../test/wi
 
 `environment.wind.speedApparent` segue il medesimo ingresso operativo di GPS e SOG:
 SignalKReceiver (tutte le sorgenti, cadenza originale) → SensorNormalizer →
-[AwsNormalizer](../sensors/sensorNormalizer/AwsNormalizer.js) → snapshot comune a
+[AwsNormalizer](../sensors/02_select/sensorNormalizer/AwsNormalizer.js) → snapshot comune a
 1 Hz → SensorDerivedData → WindEngine / frame live e mixed / GUI.
 
 - Valori ricevuti in m/s: numeri finiti fra 0 e 51,44, come il precedente limite AWS.
@@ -141,7 +144,7 @@ SignalKReceiver (tutte le sorgenti, cadenza originale) → SensorNormalizer →
   formule e regole di lock/failover della SOG sopra descritte. Storico degli
   istanti 60 secondi / 120 campioni / 16 sorgenti, rimozione dopo 30 minuti.
 - La logica comune di selezione è in
-  [ReceivedValueNormalizer](../sensors/sensorNormalizer/ReceivedValueNormalizer.js);
+  [ReceivedValueNormalizer](../sensors/02_select/sensorNormalizer/ReceivedValueNormalizer.js);
   SogNormalizer e AwsNormalizer dichiarano separatamente percorso, limiti e
   configurazione. Nessuna media fra sorgenti, correzione o filtro delle raffiche
   nel normalizer. L'uscita è l'ultimo valore della sorgente selezionata.
@@ -220,7 +223,7 @@ richiede l'installazione della versione aggiornata, senza riavvii durante i test
 
 ## Angoli ricevuti e VMG derivata — 27 ottobre 2026
 
-[AngleNormalizer](../sensors/sensorNormalizer/AngleNormalizer.js) applica la stessa
+[AngleNormalizer](../sensors/02_select/sensorNormalizer/AngleNormalizer.js) applica la stessa
 selezione frequenza/freschezza, lock, isteresi e failover di ReceivedValueNormalizer
 indipendentemente per ogni path in
 [angularSensorPaths.json](../shared/angularSensorPaths.json):
@@ -256,7 +259,7 @@ sul server per la verifica con sorgenti reali.
 ### Primo calcolo trasferito: VMG
 
 SensorDerivedData produce derived.vmg tramite
-[derivedData/vmg.js](../sensors/derivedData/vmg.js). Le misure ricevute rimangono
+[derivedData/vmg.js](../sensors/04_derive/derivedData/vmg.js). Le misure ricevute rimangono
 separate in measurements, senza inventare un input strumentale VMG.
 
 - Velocità: STW valida, con il precedente ripiego SOG quando STW manca o quando

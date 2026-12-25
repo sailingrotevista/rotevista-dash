@@ -1,5 +1,24 @@
 # Changes
 
+## 10.0.0-beta.5 — 2026-12-24
+
+- Confirm persistent GNSS position jumps before accepting a new location and reject recent GNSS reports with fewer than four satellites.
+- Smooth verified CCRP positions with a speed-adaptive EMA while preserving raw fix provenance and timestamps.
+- Reset the position filter on source changes or long gaps; retain Signal K source priorities and report source changes without an artificial cross-antenna blend.
+- Prefer verified CCRP fixes, but keep a valid antenna fix available as a provisional navigation position when no verified center exists. Keep suspected trajectory jumps out of the fallback.
+
+## 10.0.0-beta.4 — 2026-12-24
+
+- Resolve the selected Signal K position to the vessel reference point using GNSS offsets, correction mode, source priority and vessel dimensions.
+- Expose the verified center, bow, hull and source diagnostics through the navigation API.
+- Add AIS interface and satellite map improvements.
+
+## 10.0.0-beta.3 — 2026-12-22
+
+- Share the AIS register, vessel labels, area badges and inspection panel with AnchorGuard through the AIS UI v1 browser module.
+- Add Esri World Imagery to the tile proxy up to native zoom 18. Satellite tiles share the existing disk budget and expire within eight hours or sooner if required by the provider.
+- Combine simultaneous requests for the same satellite tile across displays.
+
 ## 10.0.0-beta.2 — 2026-12-22
 
 - Track the actual inputs and expiry of derived wind, including WMM position dependencies.

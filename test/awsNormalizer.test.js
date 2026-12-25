@@ -1,10 +1,10 @@
 const {feedWindInput}=require('./helpers/feedWindInput');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {AwsNormalizer}=require('../sensors/sensorNormalizer/AwsNormalizer');
-const {SignalKReceiver}=require('../sensors/SignalKReceiver');
-const {SensorNormalizer}=require('../sensors/SensorNormalizer');
-const {SensorDerivedData}=require('../sensors/SensorDerivedData');
+const {AwsNormalizer}=require('../sensors/02_select/sensorNormalizer/AwsNormalizer');
+const {SignalKReceiver}=require('../sensors/01_receive/SignalKReceiver');
+const {SensorNormalizer}=require('../sensors/02_select/SensorNormalizer');
+const {SensorDerivedData}=require('../sensors/04_derive/SensorDerivedData');
 const {WindEngine}=require('../wind/windEngine');
 const {DashboardSession}=require('../session/dashboardSession');
 const P='environment.wind.speedApparent',t=1800000000000;

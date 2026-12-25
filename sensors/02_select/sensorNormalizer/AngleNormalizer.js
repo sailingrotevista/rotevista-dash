@@ -1,6 +1,6 @@
 'use strict';
-const policy=require('../../shared/windDataPolicy.json');
-const paths=require('../../shared/angularSensorPaths.json');
+const policy=require('../../../shared/windDataPolicy.json');
+const paths=require('../../../shared/angularSensorPaths.json');
 const {ReceivedValueNormalizer,RECEIVED_VALUE_SELECTION_CONFIG}=require('./ReceivedValueNormalizer');
 // Preserve received radians (including signed wind angles). No circular mean,
 // unwrapping, rotation filter or derivation: only source selection and validity.

@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {SensorDerivedData}=require('../sensors/SensorDerivedData');
-const {deriveVmg}=require('../sensors/derivedData/vmg');
+const {SensorDerivedData}=require('../sensors/04_derive/SensorDerivedData');
+const {deriveVmg}=require('../sensors/04_derive/derivedData/vmg');
 const {WindEngine}=require('../wind/windEngine');
 const {DashboardSession}=require('../session/dashboardSession');
 const policy=require('../shared/windDataPolicy.json');

@@ -2805,9 +2805,9 @@ body.night-mode .ais-support-email-btn,
     }
 }
 
-/* Short landscape displays need separate slots for all six right-hand controls.
+/* Short landscape displays need separate slots for all seven right-hand controls.
    Query the actual AIS area so Safari's browser bars are accounted for as well. */
-@container (max-height: 500px) and (min-aspect-ratio: 1/1) {
+@container (max-height: 580px) and (min-aspect-ratio: 1/1) {
     .ais-top-bar,
     .ais-map-controls-dock,
     .ais-floating-wind-btn,
@@ -2837,6 +2837,16 @@ body.night-mode .ais-support-email-btn,
 
     .ais-view-container .ais-dropdown-card {
         right: calc(max(12px, env(safe-area-inset-right, 12px)) + 56px);
+    }
+}
+
+/* Keep the original three map controls in the column on very short screens.
+   The moon sits beside Wind, below the dock. */
+@container (max-height: 380px) and (min-aspect-ratio: 1/1) {
+    .ais-map-controls-dock .ais-night-btn {
+        position: absolute;
+        right: calc(var(--compact-control-size) + 10px);
+        top: calc(100% + 8px);
     }
 }
 

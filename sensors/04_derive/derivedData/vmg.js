@@ -1,5 +1,5 @@
 'use strict';
-const {trueWindDirectionMinSpeedMps}=require('../../shared/windDataPolicy.json');
+const {trueWindDirectionMinSpeedMps}=require('../../../shared/windDataPolicy.json');
 const PATHS={stw:'navigation.speedThroughWater',sog:'navigation.speedOverGround',twa:'environment.wind.angleTrueWater',aws:'environment.wind.speedApparent',awa:'environment.wind.angleApparent'};
 
 // Existing Wind formula: absolute speed component along the true-wind axis.

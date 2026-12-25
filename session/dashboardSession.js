@@ -1,6 +1,6 @@
 const {gpsPositionFresh}=require('../shared/gpsPositionValidity');
 'use strict';
-const {deriveVmg}=require('../sensors/derivedData/vmg');
+const {deriveVmg}=require('../sensors/04_derive/derivedData/vmg');
 const windPolicy=require('../shared/windDataPolicy.json');
 const { randomUUID } = require('crypto');
 const { AisSharedAlerts, createDashboardAlertHandlers, readAlertAction } = require('./aisSharedAlerts');
@@ -145,7 +145,10 @@ class DashboardSession {
             twsMeasurement:this.mode==='simulation'?null:live.twsMeasurement || null,
             depthMeasurement:this.mode==='simulation'?null:live.depthMeasurement || null,
             awsMeasurement:this.mode==='simulation'?null:live.awsMeasurement || null,
-            sogMeasurement:this.mode==='simulation'?null:live.sogMeasurement || null,positionMeasurement:this.mode==='simulation' ? null : live.positionMeasurement || null,raw:outRaw,rawTimes:this.mode==='simulation' ? Object.fromEntries(Object.keys(outRaw).map(path=>[path,now])) : (live.rawTimes || {}),own,ownMotion,targets,harborClusters:clusters,
+            sogMeasurement:this.mode==='simulation'?null:live.sogMeasurement || null,positionMeasurement:this.mode==='simulation' ? null : live.positionMeasurement || null,
+            vesselReference:this.mode==='simulation' ? null : live.vesselReference || null,
+            gpsSources:this.mode==='simulation' ? [] : live.gpsSources || [],
+            raw:outRaw,rawTimes:this.mode==='simulation' ? Object.fromEntries(Object.keys(outRaw).map(path=>[path,now])) : (live.rawTimes || {}),own,ownMotion,targets,harborClusters:clusters,
             sharedAlerts:this.sharedAlerts.snapshot(now),waitingForLivePosition:this.mode==='mixed'&&!own};
         return this.current;
     }

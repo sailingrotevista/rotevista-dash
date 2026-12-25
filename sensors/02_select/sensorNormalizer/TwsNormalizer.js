@@ -1,5 +1,5 @@
 'use strict';
-const {twsNativeMaxAgeMs}=require('../../shared/windDataPolicy.json');
+const {twsNativeMaxAgeMs}=require('../../../shared/windDataPolicy.json');
 const {ReceivedValueNormalizer,RECEIVED_VALUE_SELECTION_CONFIG}=require('./ReceivedValueNormalizer');
 // Received values only. Derivation and history filters remain outside this module.
 const TWS_NORMALIZER_CONFIG=Object.freeze({

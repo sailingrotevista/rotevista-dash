@@ -81,7 +81,7 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Night Mode toggle on 1s press of center hotspot
+  // Shared by the Wind center hotspot and the AIS moon button
   const handleToggleNightMode = useCallback(() => {
     setIsNightMode(prev => {
       const next = !prev;
@@ -561,6 +561,7 @@ export const App: React.FC = () => {
             ownShipCourse={ownShipCourse}
             ownShipMotion={ownShipMotion}
             isNightMode={isNightMode}
+            onToggleNightMode={handleToggleNightMode}
             onSwitchToWind={handleSwitchToWind}
             onSnoozeThreat={handleSnoozeThreat}
             alertActionPending={alertActionPending}

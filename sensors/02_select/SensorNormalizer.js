@@ -34,9 +34,31 @@ class SensorNormalizer {
         const scalarAccepted=this.scalarChannels[measurement?.path]?.ingest(measurement) ?? false;
         return gpsAccepted || scalarAccepted;
     }
-    tick(now = Date.now()) {
-        const snapshot=this.gps.tick(now);
-        if(snapshot)for(const [path,normalizer] of Object.entries(this.scalarChannels))snapshot.measurements[path]=normalizer.tick(now);
+    tick(now = Date.now(), gpsCandidateCheck = null) {
+        // Resolve heading once, before GPS selection, so antenna candidates can
+        // be checked against the same heading delivered in the snapshot.
+        const heading = gpsCandidateCheck ? this.angles['navigation.headingTrue'].tick(now) : null;
+        const decisions = gpsCandidateCheck ? this.gps.getUsableFixes(now)
+            .map(fix => ({ fix, source: fix.source, decision: gpsCandidateCheck(fix, heading) })) : [];
+        const eligibleSources = new Set(decisions.filter(row => row.decision === true).map(row => row.source));
+        const pending = decisions.some(row => row.decision === 'pending');
+        // A missing antenna offset permits a provisional fix; a suspected jump does not.
+        const provisional = gpsCandidateCheck && !eligibleSources.size && !pending && decisions.length > 0;
+        const filtered = gpsCandidateCheck && !provisional ? eligibleSources : null;
+        const snapshot=this.gps.tick(now, filtered);
+        if(snapshot && gpsCandidateCheck && !eligibleSources.size && decisions.length) {
+            const position=snapshot.measurements['navigation.position'];
+            position.status=pending?'TRAJECTORY_PENDING':'PROVISIONAL_REFERENCE';
+            position.reason=pending?'TRAJECTORY_PENDING':'NO_VERIFIED_CENTER';
+            const diagnostic=decisions[0].fix;
+            if (pending) {
+                position.rawValue={...diagnostic.value};
+                position.source=diagnostic.source;
+                position.timestamp=diagnostic.timestamp;
+            }
+        }
+        if(snapshot)for(const [path,normalizer] of Object.entries(this.scalarChannels))
+            snapshot.measurements[path]=path==='navigation.headingTrue' && heading ? heading : normalizer.tick(now);
         return snapshot;
     }
     getAngleSourceDiagnostics(path, now = Date.now()) { return this.angles[path]?.getSourceDiagnostics(now) || []; }
@@ -46,6 +68,9 @@ class SensorNormalizer {
     getAwsSourceDiagnostics(now = Date.now()) { return this.aws.getSourceDiagnostics(now); }
     getSogSourceDiagnostics(now = Date.now()) { return this.sog.getSourceDiagnostics(now); }
     getSourceDiagnostics(now = Date.now()) { return this.gps.getSourceDiagnostics(now); }
+    getUsableGpsFixes(now = Date.now()) { return this.gps.getUsableFixes(now); }
+    getGpsSourceSog(source, time) { return this.gps.getSourceSog(source,time); }
+    setGpsSourcePriority(sources, fallbackMs, timeouts) { this.gps.setPreferredSources(sources, fallbackMs, timeouts); }
 }
 
 module.exports = { SOG_NORMALIZER_CONFIG, SensorNormalizer, GPS_NORMALIZER_CONFIG, GPS_SCORE_WEIGHTS };

@@ -26,7 +26,7 @@ function measurement(path, m, now) {
         m.expiresAt >= m.timestamp && typeof m.source === 'string' && m.source.length > 0;
     const valid = m.valid === true && documented && usableValue(path, m.value) && m.timestamp <= now && !expired;
     return { ...m, value: valid ? m.value : null, unit: UNITS[path], valid,
-        status: expired ? 'STALE' : m.valid === true && !valid ? 'INCOMPLETE' : m.status, kind: 'measured' };
+        status: expired ? 'STALE' : m.valid === true && !valid ? 'INCOMPLETE' : m.status, kind: m.kind || 'measured' };
 }
 
 function derivedWind(readings, sensors, now) {
@@ -106,7 +106,12 @@ function createRotevistaApi({ cloneValue = structuredClone, clock = Date.now } =
         const derived = frame.sensors?.derived?.vmg;
         const vmg = derived ? { ...derived, unit: 'm/s', kind: 'derived',
             ...(Number.isFinite(derived.expiresAt) && now >= derived.expiresAt ? { value: null, valid: false, status: 'STALE' } : {}) } : null;
-        return { ...group('navigation.', now), motion: frame.motion, vmg };
+        return { ...group('navigation.', now), motion: frame.motion, vmg,
+            gpsSources: frame.gpsSources || [],
+            vesselReference: frame.vesselReference?.valid === true &&
+                Number.isFinite(frame.vesselReference.positionExpiresAt) && now >= frame.vesselReference.positionExpiresAt
+                ? { ...frame.vesselReference, valid: false, reason: 'STALE_FIX', center: null, bow: null }
+                : frame.vesselReference || null };
     }
     function environment(now) {
         return { wind: group('environment.wind.', now), depth: group('environment.depth.', now),
@@ -217,6 +222,8 @@ function createRotevistaApi({ cloneValue = structuredClone, clock = Date.now } =
             }
             const { banner, ...alertMetadata } = f.alerts || {};
             frame = { sampledAt: f.sampledAt, sensors: copy(f.sensors), sensorError: f.sensorError,
+                vesselReference: f.vesselReference ? copy(f.vesselReference) : null,
+                gpsSources: f.gpsSources ? copy(f.gpsSources) : [],
                 windReadings: copy(f.windReadings), motion: copy(f.motion), diagnostics: copy(f.diagnostics),
                 alerts: f.alerts ? { ...copy(alertMetadata), banner: copyChanged('banner', banner) } : f.alerts,
                 harborClusters: copyChanged('clusters', f.harborClusters), topThreat: copyChanged('threat', f.topThreat),

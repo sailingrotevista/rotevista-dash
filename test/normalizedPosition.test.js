@@ -1,8 +1,8 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {WindEngine}=require('../wind/windEngine');
-const {SensorNormalizer}=require('../sensors/SensorNormalizer');
-const {SensorDerivedData}=require('../sensors/SensorDerivedData');
+const {SensorNormalizer}=require('../sensors/02_select/SensorNormalizer');
+const {SensorDerivedData}=require('../sensors/04_derive/SensorDerivedData');
 const path='navigation.position',now=1700000000000;
 function engine(){const e=new WindEngine({debug(){}},()=>({}));e.fetchOpenMeteoForecast=()=>{};return e;}
 test('selected backup replaces a newer source fix without inventing its timestamp',()=>{

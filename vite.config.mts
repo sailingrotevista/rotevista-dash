@@ -5,6 +5,7 @@ const devServerModule = process.cwd() + '/dashboardDevServer.js';
 // Vite config reloads must also reload the CommonJS dev bridge.
 delete require.cache[require.resolve(devServerModule)];
 const { installDashboardDev } = require(devServerModule);
+const { imageryUrl } = require('./shared/satelliteTiles.js');
 import react from '@vitejs/plugin-react';
 import http from 'node:http';
 import https from 'node:https';
@@ -33,7 +34,10 @@ function setupMiddlewares(server: { middlewares: any }, isVenusReachable: boolea
     const x = url.searchParams.get('x');
     const y = url.searchParams.get('y');
     let target = '';
-    if (provider === 'esri-dark') {
+    if (provider === 'esri-satellite') {
+      target = imageryUrl(Number(z), Number(x), Number(y)) || '';
+      if (!target) { res.statusCode = 400; res.end(); return; }
+    } else if (provider === 'esri-dark') {
       target = `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`;
     } else if (provider === 'esri-light') {
       target = `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/${z}/${y}/${x}`;

@@ -1,12 +1,12 @@
 // Tests follow the same category-normalizer/DerivedData boundary as production.
-const {SogNormalizer}=require('../../sensors/sensorNormalizer/SogNormalizer');
-const {AwsNormalizer}=require('../../sensors/sensorNormalizer/AwsNormalizer');
-const {StwNormalizer}=require('../../sensors/sensorNormalizer/StwNormalizer');
-const {TwsNormalizer}=require('../../sensors/sensorNormalizer/TwsNormalizer');
-const {DepthNormalizer}=require('../../sensors/sensorNormalizer/DepthNormalizer');
-const {AngleNormalizer}=require('../../sensors/sensorNormalizer/AngleNormalizer');
+const {SogNormalizer}=require('../../sensors/02_select/sensorNormalizer/SogNormalizer');
+const {AwsNormalizer}=require('../../sensors/02_select/sensorNormalizer/AwsNormalizer');
+const {StwNormalizer}=require('../../sensors/02_select/sensorNormalizer/StwNormalizer');
+const {TwsNormalizer}=require('../../sensors/02_select/sensorNormalizer/TwsNormalizer');
+const {DepthNormalizer}=require('../../sensors/02_select/sensorNormalizer/DepthNormalizer');
+const {AngleNormalizer}=require('../../sensors/02_select/sensorNormalizer/AngleNormalizer');
 const anglePaths=require('../../shared/angularSensorPaths.json');
-const {SensorDerivedData}=require('../../sensors/SensorDerivedData');
+const {SensorDerivedData}=require('../../sensors/04_derive/SensorDerivedData');
 const categories={
     'navigation.speedOverGround':['Sog',SogNormalizer],
     'environment.wind.speedApparent':['Aws',AwsNormalizer],

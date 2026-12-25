@@ -45,6 +45,7 @@ export function getAisInfo(target) {
 }
 
 export function formatAge(seconds) {
+  if (!Number.isFinite(seconds)) return 'AGE UNKNOWN';
   if (seconds < 10) return 'NOW';
   if (seconds < 60) return `${seconds}S AGO`;
   const mins = Math.floor(seconds / 60);

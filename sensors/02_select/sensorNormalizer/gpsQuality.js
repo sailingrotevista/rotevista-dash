@@ -26,7 +26,9 @@ function declaredGpsQuality(auxiliary, now, config) {
         if (entry && entry.value !== null) fields[name] = { value: entry.value, timestamp: entry.timestamp };
     }
     const method = text(fields.methodQuality?.value), integrity = text(fields.integrity?.value);
-    const rejected = ['no gps', 'error'].includes(method) ? 'GNSS_NO_FIX' : integrity === 'unsafe' ? 'GNSS_UNSAFE' : null;
+    const satellites = fields.satellites?.value;
+    const rejected = ['no gps', 'no fix', 'invalid', 'error'].includes(method) ? 'GNSS_NO_FIX' :
+        integrity === 'unsafe' ? 'GNSS_UNSAFE' : Number.isInteger(satellites) && satellites < 4 ? 'GNSS_TOO_FEW_SATELLITES' : null;
     const methodScores = { 'gnss fix':0.6, 'dgnss fix':0.8, 'precise gnss':0.9,
         'rtk fixed integer':1, 'rtk float':0.9, 'estimated (dr) mode':0.2, 'manual input':0.1, 'simulator mode':0.1 };
     const factors = [];
@@ -34,7 +36,6 @@ function declaredGpsQuality(auxiliary, now, config) {
     if (integrity === 'safe' || integrity === 'caution') factors.push([integrity === 'safe' ? 1 : 0.3, 2]);
     const hdop = fields.horizontalDilution?.value;
     if (Number.isFinite(hdop) && hdop > 0) factors.push([1 / Math.max(1, hdop), 4]);
-    const satellites = fields.satellites?.value;
     if (Number.isInteger(satellites) && satellites >= 0) factors.push([clamp(satellites / 12), 1]);
     if (!factors.length && !rejected) return { available:false, value:null };
     return { available:true, value:rejected ? 0 : factors.reduce((sum, [factor, weight]) => sum + factor * weight, 0) /

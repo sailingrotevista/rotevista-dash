@@ -9,6 +9,7 @@ export function OwnGpsDebug() {
   const [rows, setRows] = useState<string[]>([]);
   const [paused, setPaused] = useState(false);
   const [copyStatus, setCopyStatus] = useState('');
+  const [referenceAdvice, setReferenceAdvice] = useState('Waiting for vessel reference data.');
   useEffect(() => {
     if (paused) return;
     let disposed = false, busy = false, controller: AbortController | null = null;
@@ -20,12 +21,14 @@ export function OwnGpsDebug() {
       const now = Date.now();
       const p = frame?.raw?.['navigation.position'];
       const measurement = frame?.positionMeasurement;
+      const reference = frame?.vesselReference;
       const timestamp = frame?.rawTimes?.['navigation.position'];
       const navigation = resolveOwnShipNavigation(store.raw, store.timestamps, now, policy, store.positionExpiresAt);
       const line = [new Date(now).toISOString(),
         `GPS ${navigation.position ? 'VALID' : 'STALE / UNAVAILABLE'}`,
         `mode=${frame?.mode ?? '--'} rev=${frame?.revision ?? '--'}`,
         `lat=${p?.latitude ?? '--'} lon=${p?.longitude ?? '--'}`,
+        `received=${measurement?.rawValue?.latitude ?? '--'},${measurement?.rawValue?.longitude ?? '--'}`,
         `source=${measurement?.source ?? (frame?.mode === 'simulation' ? 'SIMULATION' : '--')}`,
         `sourceStatus=${measurement?.status ?? '--'} sourceValid=${measurement?.valid ?? '--'}`,
         `fix=${date(timestamp)}`,
@@ -34,6 +37,11 @@ export function OwnGpsDebug() {
         `ageHere=${number(now - store.timestamps['navigation.position'])}ms`,
         `responseAge=${received ? number(now - received) : '--'}ms RTT=${number(rtt)}ms`,
         `score=${number(measurement?.sourceScore)} reason=${measurement?.selectionReason ?? '--'}`,
+        `CCRP=${reference?.valid ? 'VALID' : reference?.reason ?? '--'} ref=${reference?.reference ?? '--'}`,
+        `center=${reference?.center?.latitude ?? '--'},${reference?.center?.longitude ?? '--'}`,
+        `bow=${reference?.bow?.latitude ?? '--'},${reference?.bow?.longitude ?? '--'}`,
+        `centerDiff=${(reference?.sourceChecks ?? []).filter((s: any) => Number.isFinite(s.separationMeters)).map((s: any) => `${s.source}:${s.separationMeters.toFixed(1)}m`).join(',') || '--'}`,
+        `sources=${(frame?.gpsSources ?? []).map((s: any) => `${s.source}:${s.eligible ? number(s.score) : 'unavailable'}${s.signalKPriorityRank ? `#${s.signalKPriorityRank}` : ''}${s.selected ? '*' : ''}`).join(',') || '--'}`,
         error ? `ERROR=${error}` : '',
       ].filter(Boolean).join(' | ');
       setRows(previous => [line, ...previous].slice(0, 300));
@@ -48,6 +56,17 @@ export function OwnGpsDebug() {
           if (disposed) return;
           if (!Number.isFinite(next.serverNow) || !next.rawTimes) throw new Error('Invalid dashboard frame');
           received = Date.now(); rtt = performance.now() - started; error = ''; frame = next;
+          const reason = next.vesselReference?.reason;
+          const disagreement = next.vesselReference?.sourceChecks?.some((s: any) => s.separationMeters > 10);
+          setReferenceAdvice(disagreement ? 'GPS sources disagree by more than 10 m at the vessel center. Check antenna offsets and CCRP correction in Signal K.' :
+            next.vesselReference?.valid && !next.vesselReference.bow ? 'Vessel center is resolved. A fresh true heading is needed to locate the bow.' :
+            next.vesselReference?.valid ?
+            `Vessel center and bow resolved from ${next.vesselReference.source} (${next.vesselReference.reference}).` :
+            reason === 'MISSING_DIMENSIONS' ? 'Raw GPS is available. Set overall length and beam in Signal K to resolve the vessel center and bow.' :
+            reason === 'MISSING_ANTENNA_OFFSET' ? 'Raw GPS is available. Set this GNSS antenna’s From Bow and From Center offsets in Signal K.' :
+            reason === 'UNKNOWN_REFERENCE' ? 'Raw GPS is available with an unverified reference. Check GNSS Antenna Positions and CCRP correction in Signal K.' :
+            reason === 'MISSING_HEADING' ? 'Raw GPS is available. A fresh true heading is needed to place an offset antenna and the bow.' :
+            'Waiting for a valid GPS fix and vessel reference data.');
           const nextKey = `${next.generation}:${next.revision}:${next.serverNow}`;
           if (nextKey !== key) {
             // Same clock mapping and validity resolver as the dashboard.
@@ -70,6 +89,7 @@ export function OwnGpsDebug() {
       <h1 style={{fontSize:22}}>Own GPS debug</h1>
       <p>Read-only · One row per second · Latest 300 rows · GPS deadline: supplied by Normalizer (legacy fallback {policy.positionMaxAgeMs / 1000}s)</p>
       <p>Uses the same GPS validity rule as the dashboard in this separate page. This does not measure another open tab. Source timestamps are preserved.</p>
+      <p role="status">{referenceAdvice}</p>
       <nav style={{display:'flex',gap:12,flexWrap:'wrap'}}>
         <a href="?menu=1" style={{color:'#38bdf8'}}>Dashboard menu</a>
         <button onClick={() => setPaused(value => !value)}>{paused ? 'Resume' : 'Pause'}</button>

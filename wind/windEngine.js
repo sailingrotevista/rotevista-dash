@@ -92,8 +92,8 @@ class WindEngine {
         this.lastForecast30mSlot = 0;     // Orario dell'ultimo blocco orologio scaricato con successo (es. 15:30)
     }
 
-    // The normalizer owns source ordering; a valid backup may have an older fix.
-    // TODO: antenna offsets remain uncompensated when the selected source changes.
+    // The normalizer owns source ordering; the incoming value is the CCRP when
+    // Signal K's antenna reference could be verified, otherwise the raw fix.
     applyNormalizedPosition(measurement, now = Date.now()) {
         this.normalizedPositionManaged = true;
         this.positionMeasurement = measurement ? { ...measurement, value:measurement.value ? {...measurement.value} : null } : null;

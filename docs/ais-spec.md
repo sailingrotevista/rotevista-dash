@@ -19,7 +19,7 @@ La versione installata sul Cerbo può essere diversa.
 
 - Il CPA nominale visualizzato è la minima separazione prevista tra gli inviluppi degli scafi, non la distanza tra i centri o le antenne GPS.
 - Il TCPA è il tempo del minimo corrispondente tra gli scafi: distanza e tempo devono riferirsi allo stesso incontro.
-- Il calcolo usa le dimensioni e gli offset dell'antenna quando disponibili; altrimenti usa gli ingombri di ripiego previsti dal codice.
+- Per la barca propria, quando Dash ha verificato il riferimento CCRP del fix, il calcolo usa quel centro e i semi-ingombri ricavati da lunghezza e larghezza configurate in Signal K. Se il riferimento non è verificabile, usa il fix ricevuto e la geometria dell'antenna disponibile; in mancanza delle dimensioni usa gli ingombri di ripiego previsti dal codice. I target AIS continuano a usare i propri offset dichiarati.
 - Per una barca in movimento, l'orientamento dell'inviluppo segue il COG.
 - Per una barca ferma si usa l'heading valido; in sua assenza si usa un inviluppo quadrato conservativo.
 - Un TCPA pari a zero è valido quando il minimo è nel presente. Non usare zero come sostituto di un dato mancante o di un incontro già passato.
@@ -194,3 +194,21 @@ del browser causato da elementi sovrapposti non implica che il poligono venga
 ricreato. Verifica della stabilità degli oggetti e delle chiamate Leaflet in
 [test/harborPolygons.test.js](../test/harborPolygons.test.js) e
 [test/harborBadges.test.js](../test/harborBadges.test.js).
+
+## Interfaccia AIS condivisa con AnchorGuard
+
+Dash distribuisce il modulo ES `/@sailingrotevista/rotevista-dash/assets/ais/v1.js`.
+La build usa gli stessi componenti del dashboard per il tag del bersaglio, i badge
+delle zone, la lista e la scheda completa con telemetria. Il modulo esporta
+`version = 1` e `mountAisUi(host, map, L, layout?, registerHost?)` per un host vuoto e una mappa Leaflet.
+Il chiamante usa `update(targets, clusters, night)`, `inspect(id)` e `destroy()`.
+Il primo tocco seleziona il bersaglio. Un secondo tocco sul bersaglio o sul tag
+apre la scheda. L'ispezione resta locale. Solo Dash passa le azioni sugli allarmi.
+I campi mostrati dipendono dai dati trasmessi dal chiamante. Conservare il percorso
+v1 per modifiche compatibili. Creare un nuovo percorso per contratti incompatibili.
+
+Il callback opzionale `layout(target, rect)` riceve il rettangolo della scheda e
+il bersaglio corrente, con entrambi null alla chiusura. AnchorGuard riserva spazio
+per i comandi e sposta la mappa se la scheda copre il bersaglio, senza cambiare zoom.
+
+Il contenitore opzionale `registerHost` riceve lo stesso pulsante AIS Target Register di Dash. Il pulsante apre e chiude la lista locale anche quando è vuota, oppure torna alla lista dal dettaglio.

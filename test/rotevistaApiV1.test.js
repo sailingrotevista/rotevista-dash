@@ -70,6 +70,29 @@ test('measurements preserve timestamps and expire without a new observation', ()
     } finally { service.stop(); }
 });
 
+test('vessel reference and GPS source diagnostics are copied and expire with the real fix', () => {
+    let now = Date.now();
+    const service = createRotevistaApi({ clock: () => now }), input = fixture(now);
+    input.frame.vesselReference = { valid: true, source: 'gps.main.ccrp', reference: 'ccrp',
+        center: { latitude: 36, longitude: 15 }, bow: { latitude: 36.00005, longitude: 15 },
+        positionExpiresAt: now + 2000 };
+    input.frame.gpsSources = [{ source: 'gps.main.ccrp', selected: true, eligible: true, score: 90 }];
+    service.start();
+    try {
+        service.update(input);
+        const nav = service.interface.getNavigation();
+        assert.equal(nav.vesselReference.center.latitude, 36);
+        assert.equal(nav.gpsSources[0].selected, true);
+        nav.vesselReference.center.latitude = 0;
+        assert.equal(service.interface.getNavigation().vesselReference.center.latitude, 36);
+        now += 2000;
+        const stale = service.interface.getNavigation().vesselReference;
+        assert.equal(stale.valid, false);
+        assert.equal(stale.reason, 'STALE_FIX');
+        assert.equal(stale.center, null);
+    } finally { service.stop(); }
+});
+
 function apiTrackAvailability(service) { return service.interface.getTracks()[0]?.availability; }
 
 test('history and tracks validate ranges and cap results', () => {

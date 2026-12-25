@@ -19,6 +19,7 @@ class SensorDerivedData {
             measurements: Object.fromEntries(
             Object.entries(snapshot.measurements).map(([path, measurement]) => [path, { ...measurement,
                 value: measurement.value && typeof measurement.value === 'object' ? { ...measurement.value } : measurement.value,
+                ...(measurement.rawValue && typeof measurement.rawValue === 'object' ? { rawValue: { ...measurement.rawValue } } : {}),
             }]),
         ) };
     }

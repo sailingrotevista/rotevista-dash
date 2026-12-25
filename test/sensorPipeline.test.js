@@ -1,8 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { SignalKReceiver } = require('../sensors/SignalKReceiver');
-const { SensorNormalizer } = require('../sensors/SensorNormalizer');
-const { SensorDerivedData } = require('../sensors/SensorDerivedData');
+const { SignalKReceiver } = require('../sensors/01_receive/SignalKReceiver');
+const { SensorNormalizer } = require('../sensors/02_select/SensorNormalizer');
+const { SensorDerivedData } = require('../sensors/04_derive/SensorDerivedData');
 const path = 'navigation.position';
 const origin = 1800000000000;
 const position = { latitude: 36.78096389770508, longitude: 14.545442581176758 };
@@ -118,6 +118,38 @@ test('initial equal-score selection is deterministic without rewarding GNSS type
     assert.notDeepEqual(measurement.value,{ latitude:(position.latitude+reserve.latitude)/2,longitude:(position.longitude+reserve.longitude)/2 });
 });
 
+test('GPS source selection only ranks candidates with a verified vessel center', () => {
+    const { vesselReference } = require('../sensors/03_resolve_position/VesselPositionResolver');
+    const normalizer = new SensorNormalizer();
+    const geometry = { length: 12, beam: 4 };
+    const settings = { gnssCorrection: 'both', gnssSensors: [
+        { $source: 'antenna.a', sensorId: 'Alpha', fromBow: 4, fromCenter: 1 },
+        { $source: 'antenna.b', sensorId: 'Beta', fromBow: 8, fromCenter: -1 },
+    ] };
+    normalizer.setGpsSourcePriority(['unconfigured', 'antenna.a', 'Beta.ccrp', 'antenna.b'], 15000);
+    for (const source of ['unconfigured', 'antenna.a', 'antenna.b'])
+        normalizer.ingest(event(source, 0));
+    normalizer.ingest({ path: 'navigation.headingTrue', source: 'compass', timestamp: origin,
+        receivedAt: origin, value: 0 });
+    const check = (fix, heading) => vesselReference(fix.value, fix.source,
+        heading.valid && Math.abs(heading.timestamp - fix.timestamp) <= 5000 ? heading.value : null,
+        geometry, settings).valid;
+    assert.equal(gps(normalizer.tick(origin, check)).source, 'antenna.a');
+    settings.gnssSensors = [settings.gnssSensors[1]];
+    normalizer.ingest(event('antenna.b', 1000));
+    const failover = gps(normalizer.tick(origin + 1000, check));
+    assert.equal(failover.source, 'antenna.b');
+    assert.equal(failover.selectionReason, 'FAILOVER');
+    // A corrected copy remains usable as a center even if heading is temporarily absent.
+    const fresh = new SensorNormalizer();
+    fresh.setGpsSourcePriority(['unconfigured', 'Beta.ccrp'], 15000);
+    fresh.ingest(event('unconfigured', 1000));
+    fresh.ingest(event('Beta.ccrp', 1000));
+    assert.equal(gps(fresh.tick(origin + 1000, check)).source, 'Beta.ccrp');
+    assert.equal(gps(fresh.tick(origin + 2000, () => false)).valid, true);
+    assert.equal(gps(fresh.tick(origin + 3000, () => false)).status, 'PROVISIONAL_REFERENCE');
+});
+
 test('a healthy lock does not alternate between equal GPS sources as their reports interleave', () => {
     const normalizer = new SensorNormalizer();
     normalizer.ingest(event('primary.GP',0,position,0,info));normalizer.tick(origin);
@@ -181,7 +213,7 @@ test('per-source histories and source registry stay bounded and stale sensors ar
     assert.equal(gps(normalizer.tick(origin+13000)).status,'UNAVAILABLE');
 });
 
-test('plugin distributes only DerivedData GPS, blocks raw bypass and clears position on normalization failure', () => {
+test('plugin distributes only DerivedData GPS, blocks raw bypass and clears position on normalization failure', async () => {
     const fs = require('node:fs');
     const vm = require('node:vm');
     const nodePath = require('node:path');
@@ -190,6 +222,7 @@ test('plugin distributes only DerivedData GPS, blocks raw bypass and clears posi
     const intervals = new Map(), subscriptions = [], routes = new Map(), published = [];
     const production = { raw: {}, writes: [], samples: 0 };
     let latestNormalizer, latestDerived, subscriptionStops = 0, sessionTicks = 0, nextTimer = 0;
+    let ownGeometry = {};
     const overrides = {
         fs: { existsSync: () => true, readdirSync: () => [] },
         './wind/windEngine': { WindEngine: class {
@@ -211,6 +244,7 @@ test('plugin distributes only DerivedData GPS, blocks raw bypass and clears posi
         './ais/aisEngine': { AisEngine: class {
             constructor() { this.sharedAlerts = { snapshot() { return {}; } }; }
             refreshOwnGeometry() {}
+            getOwnGeometry() { return ownGeometry; }
             updateWindEvidence() {}
             updateOwnGeometry() { return false; }
             getNearbyVessels() { return []; }
@@ -221,8 +255,8 @@ test('plugin distributes only DerivedData GPS, blocks raw bypass and clears posi
             getTopThreat() { return null; }
             publishSharedAlerts() {}
         } },
-        './sensors/SensorNormalizer': { SensorNormalizer: class extends SensorNormalizer { constructor() { super();latestNormalizer = this; } } },
-        './sensors/SensorDerivedData': { SensorDerivedData: class extends SensorDerivedData { constructor() { super();latestDerived = this; } } },
+        './sensors/02_select/SensorNormalizer': { SensorNormalizer: class extends SensorNormalizer { constructor() { super();latestNormalizer = this; } } },
+        './sensors/04_derive/SensorDerivedData': { SensorDerivedData: class extends SensorDerivedData { constructor() { super();latestDerived = this; } } },
         './session/dashboardSession': { DashboardSession: class { tick() { sessionTicks++; } }, registerDashboardRoutes() {} },
     };
     const context = { Buffer, module:{ exports:{} }, __dirname:nodePath.join(__dirname, '..'),
@@ -250,6 +284,8 @@ test('plugin distributes only DerivedData GPS, blocks raw bypass and clears posi
     normalTick();
     assert.equal(latestNormalizer.gps.sources.size,1);
     assert.deepEqual(gps(latestDerived.getSnapshot()).value,position);
+    assert.equal(gps(latestDerived.getSnapshot()).status,'PROVISIONAL_REFERENCE');
+    assert.deepEqual(gps(latestDerived.getSnapshot()).rawValue,position);
     assert.equal(production.writes.length,1);
     assert.equal(production.writes[0].normalized,true);
     assert.deepEqual(production.raw[path],position);
@@ -267,7 +303,7 @@ test('plugin distributes only DerivedData GPS, blocks raw bypass and clears posi
         header() {}, status() { return this; }, json(value) { navigation = value.navigation; },
     });
     assert.deepEqual(navigation, api.getNavigation());
-    assert.deepEqual(navigation.position.value, position);
+    assert.deepEqual(navigation.position.value,position);
     for (const route of ['/rotevista-ais', '/rotevista-history', '/rotevista-config', '/rotevista-live-input'])
         assert.ok(routes.has(route), route);
     for (const [sensorPath,name] of [
@@ -284,9 +320,23 @@ test('plugin distributes only DerivedData GPS, blocks raw bypass and clears posi
     }
     existing.callback(incoming);
     assert.equal(production.writes.length,1);assert.deepEqual(production.raw[path],position);
+    ownGeometry = { length: 12, beam: 4 };
+    app.config = { settings: { gnssCorrection: 'off', gnssSensors: [
+        { sensorId: 'gps.main', $source: 'gps', fromBow: 5, fromCenter: 1.5 },
+    ] } };
+    await new Promise(resolve => setTimeout(resolve, 2));
+    const later = Date.now();
+    shadow.callback({ context:'vessels.self', updates:[{ $source:'gps', timestamp:new Date(later).toISOString(),
+        values:[{ path, value:position }, { path:'navigation.headingTrue', value:0 }] }] });
+    latestNormalizer.gps.lastSnapshotAt = null;
+    normalTick();
+    assert.equal(frame.normalizedPosition,true);
+    assert.notDeepEqual(production.raw[path],position);
+    assert.deepEqual(latestDerived.getSnapshot().measurements[path].rawValue,position);
+    assert.equal(latestDerived.getSnapshot().measurements[path].reference,'ccrp');
     // Normalization failures invalidate GPS but do not stop the remaining 1Hz work.
     latestNormalizer.tick=()=>{throw Error('test shadow failure');};
-    normalTick();assert.equal(production.samples,2);assert.equal(sessionTicks,2);
+    normalTick();assert.equal(production.samples,3);assert.equal(sessionTicks,3);
     assert.equal(production.raw[path],null);
     plugin.stop();assert.equal(intervals.size,0);assert.equal(subscriptionStops,2);
     assert.equal(globalThis[Symbol.for('sailingrotevista.dash.api.v1')],undefined);
@@ -360,6 +410,18 @@ test('fresh recovered positions retain penalties for recent invalid fixes and ju
     const recovered=normalizer.getSourceDiagnostics(origin+910000).find(row=>row.source==='erratic.GP');
     assert.equal(recovered.metrics.rejectedFixes,0);
     assert.equal(recovered.components.coherence.factor,1);
+});
+
+test('one GPS spike is rejected while five coherent fixes establish a new location', () => {
+    const normalizer=new SensorNormalizer();
+    const far={latitude:position.latitude+.005,longitude:position.longitude};
+    assert.equal(normalizer.ingest(event('gps',0,position)),true);
+    assert.equal(normalizer.ingest(event('gps',1000,far)),false);
+    assert.equal(normalizer.ingest(event('gps',2000,position)),true);
+    for(let i=0;i<4;i++) assert.equal(normalizer.ingest(event('gps',3000+i*1000,far)),false);
+    assert.equal(normalizer.ingest(event('gps',7000,far)),true);
+    assert.deepEqual(normalizer.gps.sources.get('gps').last.value,far);
+    assert.equal(normalizer.gps.sources.get('gps').last.timestamp,origin+7000);
 });
 
 test('reception delay is diagnostic without duplicating the freshness score', () => {

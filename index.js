@@ -7,6 +7,7 @@
     * file index.js
     */
 const https = require('https');
+const { satelliteHandler, TTL: satelliteTtl } = require('./shared/satelliteTiles');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -14,10 +15,11 @@ const { CollisionPipeline } = require('./ais/collisionPipeline');
 const { HarborDetector } = require('./ais/harborDetector');
 const { WindEngine } = require('./wind/windEngine');
 const { AisEngine } = require('./ais/aisEngine');
-const { SignalKReceiver } = require('./sensors/SignalKReceiver');
+const { SignalKReceiver } = require('./sensors/01_receive/SignalKReceiver');
 const angularSensorPaths=require('./shared/angularSensorPaths.json');
-const { SensorNormalizer } = require('./sensors/SensorNormalizer');
-const { SensorDerivedData } = require('./sensors/SensorDerivedData');
+const { SensorNormalizer } = require('./sensors/02_select/SensorNormalizer');
+const { SensorDerivedData } = require('./sensors/04_derive/SensorDerivedData');
+const { createSensorPipeline } = require('./sensors/SensorPipeline');
 const { prepareCollisionConfig, PLUGIN_BASE_TCPA_MINUTES } = require('./ais/collisionConfig');
 
 // ==========================================================================
@@ -49,6 +51,15 @@ module.exports = function (app) {
     let tileCachePruneTimer = null;
     let tileCacheDirResolved = null;
 
+    const satellite = satelliteHandler({
+        index: tileCacheIndex,
+        directory: () => TILE_CACHE_CONFIG.enabled && tileCacheDirResolved,
+        account: bytes => {
+            tileCacheTotalBytes += bytes;
+            if (tileCacheTotalBytes > TILE_CACHE_CONFIG.hardCapMb * 1024 * 1024) pruneTileCache();
+        }
+    });
+
     let currentConfig = {};
     let routeRegistered = false;
     let unsubscribes = [];
@@ -72,6 +83,7 @@ module.exports = function (app) {
     // Own GPS is selected once and distributed through DerivedData to all consumers.
     const sensorNormalizer = new SensorNormalizer();
     const sensorDerivedData = new SensorDerivedData();
+    const sensorPipeline = createSensorPipeline({ app, sensorNormalizer, sensorDerivedData, aisEngine, windEngine });
     const signalKReceiver = new SignalKReceiver({
         onMeasurement: measurement => sensorNormalizer.ingest(measurement),
         onError: error => app.debug(`GPS receiver: ${error.message || error}`),
@@ -91,6 +103,8 @@ module.exports = function (app) {
             vmgMeasurement:sensorData?.derived?.vmg || null,
             angleMeasurements:Object.fromEntries(Object.keys(angularSensorPaths).map(path=>[path,measurements[path] || null])),
             positionMeasurement:measurements['navigation.position'] || null,
+            vesselReference:sensorPipeline.getVesselReference(),
+            gpsSources:sensorNormalizer.getSourceDiagnostics(Date.now()),
             sogMeasurement:measurements['navigation.speedOverGround'] || null,
             awsMeasurement:measurements['environment.wind.speedApparent'] || null,
             stwMeasurement:measurements['navigation.speedThroughWater'] || null,
@@ -168,6 +182,10 @@ module.exports = function (app) {
             app.get('/rotevista-tile', (req, res) => {
                 res.header("Access-Control-Allow-Origin", "*");
                 const { provider, z, x, y } = req.query;
+                if (provider === 'esri-satellite') {
+                    if (![z,x,y].every(v => typeof v === 'string' && /^\d+$/.test(v))) return res.status(400).end();
+                    return satellite(Number(z), Number(x), Number(y), res);
+                }
                 const zoom = parseInt(z, 10);
                 const tileX = parseInt(x, 10);
                 const tileY = parseInt(y, 10);
@@ -253,20 +271,10 @@ module.exports = function (app) {
             const now = Date.now();
             let sensorError = false;
             try {
-                const snapshot = sensorNormalizer.tick(now);
-                if (snapshot) {
-                    const derived = sensorDerivedData.process(snapshot);
-                    windEngine.applyNormalizedPosition(derived.measurements['navigation.position'], now);
-                    windEngine.applyNormalizedSog(derived.measurements['navigation.speedOverGround'], now);
-                    windEngine.applyNormalizedAws(derived.measurements['environment.wind.speedApparent'], now);
-                    windEngine.applyNormalizedStw(derived.measurements['navigation.speedThroughWater'], now);
-                    windEngine.applyNormalizedTws(derived.measurements['environment.wind.speedTrue'], now);
-                    windEngine.applyNormalizedDepth(derived.measurements['environment.depth.belowTransducer'], now);
-                    for (const path of Object.keys(angularSensorPaths)) windEngine.applyNormalizedAngle(path,derived.measurements[path],now);
-                    windEngine.applyDerivedVmg(derived.derived.vmg);
-                }
+                sensorPipeline.process(now);
             } catch (error) {
                 sensorError = true;
+                sensorPipeline.clear();
                 windEngine.applyNormalizedPosition(null, now);
                 windEngine.applyNormalizedSog(null, now);
                 windEngine.applyNormalizedAws(null, now);
@@ -284,6 +292,8 @@ module.exports = function (app) {
             apiService.update({
                 frame: {
                     sampledAt: now, sensors: sensorError ? null : sensorDerivedData.getSnapshot(), sensorError,
+                    vesselReference: sensorError ? null : sensorPipeline.getVesselReference(),
+                    gpsSources: sensorNormalizer.getSourceDiagnostics(now),
                     targets: aisEngine.getNearbyVessels(),
                     aisMaxAgeMs: Math.max(60000, intervalMs * 3),
                     diagnostics: aisEngine.getApiDiagnostics(),
@@ -362,7 +372,8 @@ module.exports = function (app) {
             tileCacheTotalBytes = 0;
             const files = fs.readdirSync(tileCacheDirResolved);
             for (const file of files) {
-                if (!file.endsWith('.png')) continue;
+                const imagery = /^esri-satellite_\d+_\d+_\d+\.jpg$/.test(file);
+                if (!imagery && !file.endsWith('.png')) continue;
                 const fullPath = path.join(tileCacheDirResolved, file);
                 try {
                     const stat = fs.statSync(fullPath);
@@ -373,6 +384,7 @@ module.exports = function (app) {
                         size: stat.size,
                         zoom: isNaN(zoom) ? 10 : zoom,
                         lastUsed: stat.mtimeMs || Date.now(),
+                        ...(imagery ? {expiresAt: stat.mtimeMs + satelliteTtl} : {}),
                         createdAt: stat.ctimeMs || Date.now()
                     });
                     tileCacheTotalBytes += stat.size;
@@ -395,7 +407,7 @@ module.exports = function (app) {
         // Fase 1: Cancellazione delle sole tile scadute secondo il rispettivo tier TTL
         for (const [key, entry] of tileCacheIndex.entries()) {
             const ttlMs = getTileTtlMs(entry.zoom);
-            if (now - entry.createdAt > ttlMs) {
+            if (now >= (entry.expiresAt ?? entry.createdAt + ttlMs)) {
                 try {
                     if (fs.existsSync(entry.filePath)) fs.unlinkSync(entry.filePath);
                 } catch (e) {}

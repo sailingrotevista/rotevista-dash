@@ -98,6 +98,7 @@ class AisEngine {
         this.topThreat = null;
         this.lastOwnGps = { lat: null, lon: null, t: 0 };
         this.ownGeometry = {};
+        this.resolvedVesselReference = null;
         this.windEvidence = {};
         this.lastOwnGeometryProbe = null;
         this.aisDiagnostics = {
@@ -224,11 +225,25 @@ class AisEngine {
             geometry.antStern = length - fromBow;
         }
         if (beam !== undefined && fromCenter !== undefined && Math.abs(fromCenter) <= beam / 2) {
-            // Signal K convention: fromCenter positive to port, negative to starboard.
-            geometry.antPort = beam / 2 - fromCenter;
-            geometry.antStarboard = beam / 2 + fromCenter;
+            // Signal K on this server: fromCenter positive to starboard.
+            geometry.antPort = beam / 2 + fromCenter;
+            geometry.antStarboard = beam / 2 - fromCenter;
         }
         return geometry;
+    }
+
+    setResolvedVesselReference(reference) {
+        this.resolvedVesselReference = reference?.valid === true && reference.hull ? reference : null;
+    }
+
+    getOperationalOwnGeometry(now = Date.now()) {
+        const reference = this.resolvedVesselReference;
+        if (reference?.valid === true) {
+            const { length, beam } = reference.hull;
+            return { length, beam, antBow: length / 2, antStern: length / 2,
+                antPort: beam / 2, antStarboard: beam / 2 };
+        }
+        return this.getOwnGeometry();
     }
 
     process() {
@@ -333,7 +348,7 @@ class AisEngine {
 
             const ownMotion = this.getOwnMotion(now);
             const ownShipInput = {
-                ...this.getOwnGeometry(),
+                ...this.getOperationalOwnGeometry(now),
                 lat: myGps.lat,
                 lon: myGps.lon,
                 sog: mySpeedKn,
@@ -688,7 +703,7 @@ class AisEngine {
                     ...(v.length > 0 && v.fromBow != null && v.fromBow >= 0 && v.fromBow <= v.length
                         ? { antBow: v.fromBow, antStern: v.length - v.fromBow } : {}),
                     ...(v.beam > 0 && v.fromCenter != null && Math.abs(v.fromCenter) <= v.beam / 2
-                        ? { antPort: v.beam / 2 - v.fromCenter, antStarboard: v.beam / 2 + v.fromCenter } : {}),
+                        ? { antPort: v.beam / 2 + v.fromCenter, antStarboard: v.beam / 2 - v.fromCenter } : {}),
                     isMoored: isMoored,
                     anchorState: anchorState
                 };

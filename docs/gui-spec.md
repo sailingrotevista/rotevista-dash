@@ -31,7 +31,7 @@ Questi sono obiettivi del layout e comportamenti implementati, non una garanzia 
 - La dashboard comprende vista Wind e vista AIS.
 - Lo swipe orizzontale a due dita passa da Wind ad AIS. In AIS non deve interferire con il pinch della mappa; il ritorno a Wind usa il pulsante dedicato.
 - Tocco sull'hotspot centrale Wind: richiesta di ingresso/uscita fullscreen.
-- Pressione prolungata di un secondo sull'hotspot: modalità notturna.
+- La pressione di un secondo sull'hotspot Wind e il pulsante a luna sotto il comando di centratura AIS attivano o disattivano la stessa modalità notturna. La preferenza resta locale al dispositivo. Sugli schermi orizzontali molto bassi la luna è accanto al pulsante Wind.
 - Gli strumenti Wind mantengono le proprie interazioni di selezione e focus; le regole dei valori e dello storico saranno descritte nella specifica Wind.
 
 ## Selezione e inquadratura AIS
@@ -159,3 +159,14 @@ La velocità assente è null nei frame e viene mostrata come --.- kn; non classi
 Nel banner, un target STATIONARY mostra `STATIONARY` al posto della SOG e senza icona del tachimetro. Per dati legacy/simulati privi di motionState usare isMoving=false; uno stato MOVING esplicito prevale sul flag. Non dedurre lo stato dalla sola SOG bassa o assente. Nessuna modifica alla valutazione degli allarmi.
 
 La mappa AIS non mostra più il badge BETA in modalità Live sul plugin installato. Restano visibili gli indicatori DEV, SIMULATION e LIVE + SIM nei relativi contesti. Il numero di versione e il tag npm non cambiano per questa modifica grafica.
+
+## Satellite in AnchorGuard
+
+Dash fornisce `/rotevista-tile?provider=esri-satellite&z={z}&x={x}&y={y}`
+per lo sfondo facoltativo di AnchorGuard. Il server accetta livelli 0–18
+e risponde con JPEG di Esri World Imagery. Il client ingrandisce fino a 22.
+Cache su richiesta nel budget comune 50 MB con potatura a 40 MB, durata massima
+8 ore ridotta dalle direttive HTTP del provider. Nessun precaricamento offline
+o riutilizzo di immagini scadute. Il browser mantiene la mappa di base sotto
+le immagini e sovrappone i segnalamenti. La scelta dello sfondo è locale.
+Fonte e condizioni: [Esri World Imagery](https://www.arcgis.com/home/item.html?id=2a060171c43e44888911e0d89145fd0c).

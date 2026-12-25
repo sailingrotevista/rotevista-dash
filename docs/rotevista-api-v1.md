@@ -4,6 +4,8 @@
 
 Signal K alimenta i normalizzatori di Dash. I motori Wind e AIS producono i risultati operativi. Il servizio API aggiorna il frame dei sensori a 1 Hz e lo espone in lettura. Le copie di target e tracce vengono aggiornate quando cambia il risultato del motore AIS. Gli storici dei grafici vengono copiati solo per i punti richiesti. Non avvia motori, non crea osservazioni e non scrive sullo stato condiviso.
 
+L'ordine del ciclo è leggibile in `process()` di `sensors/SensorPipeline.js`: `SignalKPositionPriority` legge la preferenza del server, `SensorNormalizer` seleziona le misure valide, `VesselPositionResolver` ricava il CCRP e la prua, poi `SensorDerivedData` prepara il frame distribuito ai consumatori. `SignalKPositionPriority` è una regola della selezione, non uno stadio successivo al resolver.
+
 L'API v1 espone **dati live** anche quando la GUI è in simulazione o modalità mista. La modalità della GUI è disponibile in `config.dashboardMode`. Per il frame della sessione della GUI resta disponibile `/rotevista-dashboard`.
 
 ## HTTP
@@ -13,7 +15,7 @@ Le rotte GET sono registrate sullo stesso livello degli endpoint storici, sotto 
 | Percorso | Risposta |
 | --- | --- |
 | `/state` | Stato live completo, versione e istante del frame |
-| `/navigation` | Misure di navigazione, stato del movimento e VMG derivata |
+| `/navigation` | Misure di navigazione, stato del movimento, VMG e riferimento geometrico della barca |
 | `/environment` | Vento misurato e derivato, profondità sotto trasduttore |
 | `/ais` | Target elaborati, diagnostica, aree e minaccia principale |
 | `/ais/tracks` | Tracce disponibili con filtri opzionali `id`, `from`, `to`, `limit` |
@@ -44,6 +46,10 @@ Una misura può apparire così
 ```
 
 Le risposte dei singoli servizi contengono `version`, `sampledAt` e la proprietà del servizio. `/state` contiene direttamente i servizi. Le misure usano metri, m/s e radianti. La posizione è WGS84 con latitudine e longitudine in gradi. I tempi sono millisecondi Unix UTC. Il timestamp della misura resta quello originale. Una misura scaduta ha valore null e validità falsa. I metadati aggiuntivi del normalizzatore, quando presenti, restano disponibili.
+
+`navigation.vesselReference` deriva dal fix GPS selezionato, dalla prua vera contemporanea, dalle dimensioni proprie e dalle preferenze GNSS del server Signal K, quando accessibili. `center` è il CCRP (metà della lunghezza sulla linea mediana), `bow` è la prua sulla linea mediana e `hull` contiene i semi-ingombri in metri. `reference` distingue `antenna`, `ccrp` e `unknown`; `valid: false` e `reason` indicano quale dato manca. Un fix già corretto può dare un centro valido anche senza prua vera: in questo caso `bow` è null e `bowStatus` indica `MISSING_HEADING`. In modalità `replace` o per una sorgente `.ccrp` riconosciuta, non viene applicata una seconda correzione. Con riferimento sconosciuto il centro non viene inventato. `sourceChecks` confronta i centri delle sorgenti utilizzabili soltanto quando i fix distano al massimo 5 secondi, senza trasformarli in nuove osservazioni. La pagina diagnostica GPS segnala scarti oltre 10 m e suggerisce di controllare gli offset in Signal K. `navigation.gpsSources` espone le diagnosi di qualità e selezione del normalizzatore. Quando `vesselReference.valid` è vero, `navigation.position.value` è il CCRP, con `kind: "corrected"`, `reference: "ccrp"` e `rawValue` uguale al fix ricevuto. Il CCRP viene stabilizzato con una EMA adattiva alla velocità prima di alimentare Wind, AIS, AnchorGuard e GUI; `vesselReference.rawCenter` conserva il CCRP precedente alla media e `vesselReference.stabilization` ne espone alpha, reset e scarto in metri. Il timestamp, la sorgente e `rawValue` restano quelli del fix reale. La prua è ricalcolata dal centro stabilizzato; AIS riferisce le dimensioni dello scafo al centro. Quando il riferimento non è verificabile, il fix ricevuto resta utilizzabile come posizione di navigazione provvisoria con `status: "PROVISIONAL_REFERENCE"`, `rawValue` e `reason`; `vesselReference.valid` resta falso e non dichiara un centro o una prua verificati. Un salto di traiettoria sospetto resta invece in attesa e non alimenta la navigazione.
+
+Dash legge le priorità di `navigation.position` dalle preferenze del server Signal K, senza duplicarle nella propria configurazione. Una preferenza decide tra fix con qualità comparabile; un fix non utilizzabile viene escluso. Il tempo di fallback segue `priorityDefaults.fallbackMs` o il timeout del singolo override del percorso: quando la sorgente corrente tace oltre quel limite e una riserva valida è recente, Dash passa alla riserva. Il ritorno a una sorgente preferita richiede conferma temporale del normalizzatore. Il campo `signalKPriorityRank` delle diagnosi indica la posizione della sorgente nella preferenza letta. La priorità non sostituisce le verifiche di freschezza e qualità di Dash.
 
 Le misure native del vento sono in `environment.wind`. I risultati ricostruiti da Wind sono in `environment.derivedWind`. Ogni risultato contiene gli ingressi effettivi con sorgente, timestamp e scadenza originali. `timestamp` è il più antico degli ingressi, `expiresAt` la prima scadenza. La scelta tra STW e SOG segue le regole esistenti, compreso il controllo della STW quasi nulla.
 

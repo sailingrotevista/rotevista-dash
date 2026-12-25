@@ -1,5 +1,5 @@
 'use strict';
-const {depthMaxAgeMs}=require('../../shared/windDataPolicy.json');
+const {depthMaxAgeMs}=require('../../../shared/windDataPolicy.json');
 const {ReceivedValueNormalizer,RECEIVED_VALUE_SELECTION_CONFIG}=require('./ReceivedValueNormalizer');
 // Received values only. Derivation and history filters remain outside this module.
 const DEPTH_NORMALIZER_CONFIG=Object.freeze({

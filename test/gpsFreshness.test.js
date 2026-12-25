@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {SensorNormalizer,GPS_SCORE_WEIGHTS}=require('../sensors/SensorNormalizer');
+const {SensorNormalizer,GPS_SCORE_WEIGHTS}=require('../sensors/02_select/SensorNormalizer');
 const {WindEngine}=require('../wind/windEngine');
 const {OwnMotionState}=require('../ais/ownMotionState');
 const {TargetMotionTracker}=require('../ais/targetMotionTracker');

@@ -20,7 +20,7 @@ test('initial static lookup is cached once all dimensions and offsets are availa
     e.refreshOwnGeometry(15000);
     e.refreshOwnGeometry(120000);
     assert.equal(calls, initialCalls);
-    assert.deepEqual(e.getOwnGeometry(), { length: 14, beam: 4, antBow: 10, antStern: 4, antPort: 1.5, antStarboard: 2.5 });
+    assert.deepEqual(e.getOwnGeometry(), { length: 14, beam: 4, antBow: 10, antStern: 4, antPort: 2.5, antStarboard: 1.5 });
 });
 
 test('missing data retries only after 60 seconds and accepts late availability', () => {
@@ -42,11 +42,27 @@ test('live deltas update cached geometry, including zero and negative lateral of
     e.updateOwnGeometry('design.beam', 4);
     e.updateOwnGeometry('sensors.gps.fromBow', 0);
     e.updateOwnGeometry('sensors.gps.fromCenter', -1);
-    assert.deepEqual(e.getOwnGeometry(), { length: 10, beam: 4, antBow: 0, antStern: 10, antPort: 3, antStarboard: 1 });
+    assert.deepEqual(e.getOwnGeometry(), { length: 10, beam: 4, antBow: 0, antStern: 10, antPort: 1, antStarboard: 3 });
     e.updateOwnGeometry('sensors.gps.fromCenter', 0);
     assert.equal(e.getOwnGeometry().antPort, 2);
     e.updateOwnGeometry('design.length', { overall: 12 });
     assert.equal(e.getOwnGeometry().antStern, 12);
+});
+
+test('a verified CCRP fix makes AIS hull dimensions center-based until the input reference changes', () => {
+    const e = engine();
+    e.updateOwnGeometry('design.length.overall', 12);
+    e.updateOwnGeometry('design.beam', 4);
+    e.updateOwnGeometry('sensors.gps.fromBow', 9);
+    e.updateOwnGeometry('sensors.gps.fromCenter', 1);
+    const now = Date.now();
+    e.setResolvedVesselReference({ valid: true, positionExpiresAt: now + 1000,
+        hull: { length: 12, beam: 4 } });
+    assert.deepEqual(e.getOperationalOwnGeometry(now), { length: 12, beam: 4,
+        antBow: 6, antStern: 6, antPort: 2, antStarboard: 2 });
+    assert.equal(e.getOperationalOwnGeometry(now + 1000).antBow, 6);
+    e.setResolvedVesselReference(null);
+    assert.equal(e.getOperationalOwnGeometry(now).antBow, 9);
 });
 
 test('invalid dimensions and inconsistent offsets do not enter hull calculations', () => {
@@ -95,12 +111,12 @@ test('the AIS engine passes own and target dimensions, offsets and target headin
     assert.equal(own.beam, 5);
     assert.equal(own.antBow, 11);
     assert.equal(own.antStern, 4);
-    assert.equal(own.antPort, 2);
-    assert.equal(own.antStarboard, 3);
+    assert.equal(own.antPort, 3);
+    assert.equal(own.antStarboard, 2);
     assert.equal(e.getDiagnostics().ownShipGeometry.length, 15);
     assert.equal(target.antBow, 110);
     assert.equal(target.antStern, 10);
-    assert.equal(target.antPort, 9);
-    assert.equal(target.antStarboard, 11);
+    assert.equal(target.antPort, 11);
+    assert.equal(target.antStarboard, 9);
     assert.equal(target.hdg, 0);
 });

@@ -1,8 +1,8 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {observedGpsQuality,declaredGpsQuality}=require('../sensors/sensorNormalizer/gpsQuality');
-const {GPS_NORMALIZER_CONFIG:config}=require('../sensors/SensorNormalizer');
+const {observedGpsQuality,declaredGpsQuality}=require('../sensors/02_select/sensorNormalizer/gpsQuality');
+const {GPS_NORMALIZER_CONFIG:config}=require('../sensors/02_select/SensorNormalizer');
 const start=1700000000000;
 const position=(x,y)=>({latitude:36+y/6371000*180/Math.PI,longitude:14+x/(6371000*Math.cos(36*Math.PI/180))*180/Math.PI});
 function scenario(point,velocity,count=40){
@@ -46,4 +46,6 @@ test('optional declared quality expires and explicit no-fix or unsafe rejects it
     aux['navigation.gnss.integrity']=[{timestamp:start,value:'Unsafe'}];
     assert.equal(declaredGpsQuality(aux,start,config).rejection,'GNSS_UNSAFE');
     assert.equal(declaredGpsQuality({},start,config).available,false);
+    assert.equal(declaredGpsQuality({'navigation.gnss.satellites':[{timestamp:start,value:3}]},start,config).rejection,
+        'GNSS_TOO_FEW_SATELLITES');
 });

@@ -16,8 +16,12 @@ const GPS_NORMALIZER_CONFIG = {
     promotionMinimumFixes: 3,
     promotionScoreMargin: 15,
     maximumSpeedKnots: 80,
+    jumpPlausibleSpeedKnots: 15,
     jumpAllowanceMeters: 25,
     continuityWindowMs: 30000,
+    jumpRecoveryFixes: 5,
+    jumpRecoveryRadiusMeters: 10,
+    jumpRecoveryWindowMs: 12000,
     qualityMaxAgeMs: 30000,
     motionMaximumSkewMs: 2000,
     motionMinimumStepMs: 1000,
@@ -69,7 +73,7 @@ class GpsNormalizer {
         for (const [name, value] of Object.entries(this.config)) {
             if (!Number.isFinite(value) || value <= 0) throw new TypeError(`Invalid normalizer setting: ${name}`);
         }
-        for (const name of ['maxSamplesPerSource', 'maxSources', 'promotionMinimumFixes', 'motionMinimumComparisons']) {
+        for (const name of ['maxSamplesPerSource', 'maxSources', 'promotionMinimumFixes', 'motionMinimumComparisons', 'jumpRecoveryFixes']) {
             if (!Number.isInteger(this.config[name])) throw new TypeError(`Invalid normalizer count: ${name}`);
         }
         this.scoreWeights = { ...GPS_SCORE_WEIGHTS, ...scoreWeights };
@@ -84,6 +88,9 @@ class GpsNormalizer {
         this.lastObservationId = null;
         this.referenceSpeedMps = null;
         this.referenceSpeedTime = null;
+        this.preferredSources = [];
+        this.priorityFallbackMs = 15000;
+        this.priorityTimeouts = {};
     }
 
     prune(now) {
@@ -120,7 +127,7 @@ class GpsNormalizer {
                 this.sources.delete(victim.source);
             }
             state = { source, samples: [], observations: [], auxiliary: {}, type: sourceType(measurement.sourceInfo, source), lastTimestamp: null,
-                lastReceivedAt: now, last: null, rejection: null };
+                lastReceivedAt: now, last: null, rejection: null, pendingJump: null };
             this.sources.set(source, state);
         }
         if (measurement.path !== GPS_PATH) return this.ingestAuxiliary(state, measurement, timestamp);
@@ -134,9 +141,26 @@ class GpsNormalizer {
         const previous = state.samples.at(-1);
         if (!rejection && previous) {
             const elapsed = timestamp - previous.timestamp;
-            const maximumDistance = this.config.jumpAllowanceMeters + this.config.maximumSpeedKnots * 1852 / 3600000 * elapsed;
+            const hdop = state.auxiliary['navigation.gnss.horizontalDilution']?.findLast(entry =>
+                entry.timestamp <= timestamp && timestamp - entry.timestamp < this.config.qualityMaxAgeMs)?.value;
+            const quality = Number.isFinite(hdop) && hdop > 0 ? Math.max(.15, Math.min(1, 1 / hdop)) : 1;
+            const maximumDistance = this.config.jumpAllowanceMeters * quality +
+                this.config.jumpPlausibleSpeedKnots * 1852 / 3600000 * elapsed;
             if (elapsed <= this.config.continuityWindowMs && distanceMeters(previous.value, measurement.value) > maximumDistance) rejection = 'POSITION_JUMP';
         }
+        if (rejection === 'POSITION_JUMP') {
+            const pending = state.pendingJump;
+            const coherent = pending && timestamp > pending.timestamp &&
+                timestamp - pending.firstTimestamp <= this.config.jumpRecoveryWindowMs &&
+                distanceMeters(pending.value, measurement.value) <= this.config.jumpRecoveryRadiusMeters;
+            const count = coherent ? pending.count + 1 : 1;
+            state.pendingJump = { value: { ...measurement.value }, firstTimestamp: coherent ? pending.firstTimestamp : timestamp,
+                timestamp, count };
+            if (count >= this.config.jumpRecoveryFixes) {
+                rejection = null;
+                state.pendingJump = null;
+            }
+        } else state.pendingJump = null;
         state.rejection = rejection;
         state.last = { value: rejection ? null : { ...measurement.value }, timestamp, receivedAt: now, valid: !rejection };
         const observation = { timestamp, receivedAt: now, valid: !rejection, rejection };
@@ -224,6 +248,7 @@ class GpsNormalizer {
         }]));
         const eligible = this.usable(state, now);
         return { source: state.source, sourceType: state.type, selected: state.source === this.selectedSource,
+            signalKPriorityRank: this.preferredSources.indexOf(state.source) < 0 ? null : this.preferredSources.indexOf(state.source) + 1,
             eligible, score: eligible ? availableWeight ? weightedSum*100/availableWeight : 0 : null,
             components, metrics: { validFixes: validCount, rejectedFixes: invalidCount,
                 jumpRejections: observations.filter(sample => sample.rejection === 'POSITION_JUMP').length,
@@ -243,24 +268,62 @@ class GpsNormalizer {
             .sort((a, b) => Number(b.eligible) - Number(a.eligible) || (b.score ?? -Infinity) - (a.score ?? -Infinity) || a.source.localeCompare(b.source));
     }
 
+    getUsableFixes(now = Date.now()) {
+        return [...this.sources.values()].filter(state => this.usable(state, now))
+            .map(state => ({ source: state.source, timestamp: state.last.timestamp,
+                value: { ...state.last.value }, selected: state.source === this.selectedSource }));
+    }
+
+    getSourceSog(source, time) {
+        const records=this.sources.get(source)?.auxiliary['navigation.speedOverGround'] || [];
+        const entry=records.findLast(record=>record.timestamp<=time && time-record.timestamp<=2000);
+        return Number.isFinite(entry?.value) && entry.value>=0 ? entry.value : null;
+    }
+
+    setPreferredSources(sources, fallbackMs = 15000, timeouts = {}) {
+        this.preferredSources = Array.isArray(sources) ? [...new Set(sources.filter(source => typeof source === 'string'))] : [];
+        this.priorityFallbackMs = Number.isFinite(fallbackMs) && fallbackMs > 0 ? fallbackMs : 15000;
+        this.priorityTimeouts = timeouts && typeof timeouts === 'object' ? { ...timeouts } : {};
+    }
+
     score(state, now) {
         return this.assessSource(state, now).score ?? -Infinity;
     }
 
-    select(now) {
-        const candidates = [...this.sources.values()].filter(state => this.usable(state, now));
-        const scores = new Map(candidates.map(state => [state.source, this.score(state, now)]));
+    select(now, eligibleSources = null) {
+        const eligible = state => this.usable(state, now) && (!eligibleSources || eligibleSources.has(state.source));
+        const usableCandidates = [...this.sources.values()].filter(eligible);
+        const timeout = source => this.priorityTimeouts[source] ?? this.priorityFallbackMs;
+        const freshCandidates = this.preferredSources.length ? usableCandidates.filter(state =>
+            now - state.last.timestamp < timeout(state.source)) : [];
+        const candidates = freshCandidates.length ? freshCandidates : usableCandidates;
+        const scores = new Map(usableCandidates.map(state => [state.source, this.score(state, now)]));
         candidates.sort((a, b) => scores.get(b.source) - scores.get(a.source) || b.last.timestamp - a.last.timestamp || a.source.localeCompare(b.source));
-        const best = candidates[0];
+        const highestScore = candidates.length ? scores.get(candidates[0].source) : -Infinity;
+        const rank = source => { const i = this.preferredSources.indexOf(source); return i < 0 ? Infinity : i; };
+        const comparable = candidates.filter(state => highestScore - scores.get(state.source) < this.config.promotionScoreMargin);
+        comparable.sort((a, b) => rank(a.source) - rank(b.source) || scores.get(b.source) - scores.get(a.source) ||
+            b.last.timestamp - a.last.timestamp || a.source.localeCompare(b.source));
+        const best = comparable[0];
         const current = this.sources.get(this.selectedSource);
         if (!best) { this.challenger = null; return 'NO_VALID_SOURCE'; }
-        if (!this.usable(current, now)) {
+        if (!eligible(current)) {
             const reason = this.selectedSource === null ? 'INITIAL' : 'FAILOVER';
             this.selectedSource = best.source;
             this.challenger = null;
             return reason;
         }
-        if (best.source === current.source || scores.get(best.source) - scores.get(current.source) < this.config.promotionScoreMargin) {
+        if (best.source !== current.source && this.preferredSources.length &&
+            now - current.last.timestamp >= timeout(current.source) &&
+            now - best.last.timestamp < timeout(best.source)) {
+            this.selectedSource = best.source;
+            this.challenger = null;
+            return 'PRIORITY_FALLBACK';
+        }
+        const priorityPromotion = rank(best.source) < rank(current.source) &&
+            highestScore - scores.get(best.source) < this.config.promotionScoreMargin;
+        if (best.source === current.source || (!priorityPromotion &&
+            scores.get(best.source) - scores.get(current.source) < this.config.promotionScoreMargin)) {
             this.challenger = null;
             return 'LOCKED';
         }
@@ -280,14 +343,14 @@ class GpsNormalizer {
         return 'LOCKED';
     }
 
-    tick(now = Date.now()) {
+    tick(now = Date.now(), eligibleSources = null) {
         if (!Number.isFinite(now) || (this.lastSnapshotAt !== null && now - this.lastSnapshotAt < this.config.snapshotPeriodMs)) return null;
         this.lastSnapshotAt = now;
         this.prune(now);
         const previousSource = this.selectedSource;
-        const selectionReason = this.select(now);
+        const selectionReason = this.select(now, eligibleSources);
         const state = this.sources.get(this.selectedSource);
-        const valid = this.usable(state, now);
+        const valid = this.usable(state, now) && (!eligibleSources || eligibleSources.has(state.source));
         const sample = state?.last;
         const observationId = valid ? JSON.stringify([state.source, sample.timestamp]) : null;
         // TODO: compensate offsets between GPS antennas. For now emit the selected
