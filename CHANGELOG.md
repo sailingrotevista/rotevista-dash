@@ -1,5 +1,15 @@
 # Changes
 
+## 10.0.0-beta.7 — 2026-12-27
+
+- Clear a cached vessel length when Signal K reports zero, so the GNSS setup warning reflects missing dimensions.
+- Refresh vessel geometry every minute even after all dimensions were initially available.
+
+## 10.0.0-beta.6 — 2026-12-25
+
+- Report GNSS antenna and vessel dimension configuration issues in the dashboard and GPS diagnostics.
+- Show comparable GNSS source offsets and timing in the GPS diagnostics.
+
 ## 10.0.0-beta.5 — 2026-12-24
 
 - Confirm persistent GNSS position jumps before accepting a new location and reject recent GNSS reports with fewer than four satellites.

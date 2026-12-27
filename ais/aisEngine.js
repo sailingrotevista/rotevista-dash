@@ -189,7 +189,7 @@ class AisEngine {
             val = val.overall;
             if (val && typeof val === 'object') val = val.value;
         }
-        if (val === null) delete this.ownGeometry[field];
+        if (val === null || (field === 'length' && (val === undefined || val === 0))) delete this.ownGeometry[field];
         else if (typeof val === 'number' && Number.isFinite(val) &&
             (field === 'fromCenter' || (field === 'fromBow' ? val >= 0 : val > 0))) {
             this.ownGeometry[field] = val;
@@ -198,9 +198,7 @@ class AisEngine {
     }
 
     refreshOwnGeometry(now = Date.now(), force = false) {
-        const applied = this.getOwnGeometry();
-        const complete = ['length', 'beam', 'antBow', 'antPort'].every(key => applied[key] !== undefined);
-        if (!force && (complete || (this.lastOwnGeometryProbe !== null && now - this.lastOwnGeometryProbe < OWN_GEOMETRY_RETRY_MS))) return;
+        if (!force && this.lastOwnGeometryProbe !== null && now - this.lastOwnGeometryProbe < OWN_GEOMETRY_RETRY_MS) return;
         this.lastOwnGeometryProbe = now;
         for (const path of OWN_GEOMETRY_PATHS) {
             try {

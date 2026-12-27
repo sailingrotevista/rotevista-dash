@@ -10,7 +10,7 @@ function engine(app = {}, pipeline = {}) {
         });
 }
 
-test('initial static lookup is cached once all dimensions and offsets are available', () => {
+test('static geometry is refreshed every 60 seconds even when initially complete', () => {
     const data = { 'design.length': { value: { overall: 14 } }, 'design.beam': { value: 4 },
         'sensors.gps.fromBow': { value: 10 }, 'sensors.gps.fromCenter': { value: 0.5 } };
     let calls = 0;
@@ -19,8 +19,11 @@ test('initial static lookup is cached once all dimensions and offsets are availa
     const initialCalls = calls;
     e.refreshOwnGeometry(15000);
     e.refreshOwnGeometry(120000);
-    assert.equal(calls, initialCalls);
-    assert.deepEqual(e.getOwnGeometry(), { length: 14, beam: 4, antBow: 10, antStern: 4, antPort: 2.5, antStarboard: 1.5 });
+    assert.equal(calls, initialCalls * 2);
+    data['design.length'] = { value: { overall: 0 } };
+    e.refreshOwnGeometry(180000);
+    assert.equal(e.getOwnGeometry().length, undefined);
+    assert.deepEqual(e.getOwnGeometry(), { beam: 4, antPort: 2.5, antStarboard: 1.5 });
 });
 
 test('missing data retries only after 60 seconds and accepts late availability', () => {
@@ -47,6 +50,8 @@ test('live deltas update cached geometry, including zero and negative lateral of
     assert.equal(e.getOwnGeometry().antPort, 2);
     e.updateOwnGeometry('design.length', { overall: 12 });
     assert.equal(e.getOwnGeometry().antStern, 12);
+    e.updateOwnGeometry('design.length.overall', 0);
+    assert.equal(e.getOwnGeometry().length, undefined);
 });
 
 test('a verified CCRP fix makes AIS hull dimensions center-based until the input reference changes', () => {
