@@ -24,6 +24,15 @@ Signal K (tutte le sorgenti disponibili, frequenza originale)
 
 La connessione di ingresso è in `index.js`; il timer esistente a 1 Hz chiama SensorPipeline. Gli errori del ciclo invalidano la posizione operativa, senza interrompere gli altri sensori. Sottoscrizione propria idempotente e rimossa a stop del plugin. Nessun riavvio o modifica alle configurazioni di Signal K per attivare test automatici.
 
+## Controllo della configurazione GNSS
+
+`GnssConfigurationCheck` espone in `vesselReference.configurationCheck` identità
+duplicate o mancanti, offset fuori scafo, dimensioni mancanti, copie `.ccrp`
+incompatibili con la modalità Signal K e discrepanze tra centri sincronizzati.
+`status: unverified` significa che non è stata trovata un'incoerenza: la posizione
+fisica delle antenne e la correzione in place non sono dimostrabili dal solo
+flusso. Il controllo è diagnostico e non disattiva gli allarmi di sicurezza.
+
 ## Contratto in ingresso
 
 ```js

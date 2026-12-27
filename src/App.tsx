@@ -62,6 +62,7 @@ export const App: React.FC = () => {
     isMixedSimulation,
     dashboardMode,
     dashboardEnvironment,
+    gnssConfigurationIssues,
     unsnoozeThreats,
     selectedAisTargetId,
     setSelectedAisTargetId,
@@ -232,6 +233,10 @@ export const App: React.FC = () => {
 
   return (
     <div className={`app-root-wrapper ${isNightMode ? 'night-theme' : ''}`}>
+      {gnssConfigurationIssues.length > 0 && <aside className="gnss-configuration-notice" role="status" aria-live="polite">
+        <span>GNSS setup needs attention ({gnssConfigurationIssues.length})</span>
+        <a href="?gpsDebug=1">Details</a>
+      </aside>}
       {alertActionError && <div role="alert" style={{ position:'fixed', bottom:16, left:16, right:16, zIndex:10000, padding:12, background:'#7f1d1d', color:'white', borderRadius:8 }}  >{alertActionError} <button type="button" onClick={dismissAlertActionError} aria-label="Dismiss alert action error">✕</button></div>}
       <ViewportDiagnostics />
       {/* Banner Allarme Tattico ARPA (Visibile sia in Vento che in AIS) */}

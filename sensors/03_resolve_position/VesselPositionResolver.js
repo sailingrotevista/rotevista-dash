@@ -18,10 +18,24 @@ function separationMeters(a, b) {
     return Math.hypot(north, east);
 }
 
+// Signed displacement of another resolved center from the selected center.
+// Positive values are toward the bow and starboard at the supplied true heading.
+function displacementOnVesselAxes(selected, other, heading) {
+    if (!Number.isFinite(heading) || !Number.isFinite(selected?.latitude) ||
+        !Number.isFinite(selected?.longitude) || !Number.isFinite(other?.latitude) ||
+        !Number.isFinite(other?.longitude)) return null;
+    const lat = (selected.latitude + other.latitude) / 2 * Math.PI / 180;
+    const north = (other.latitude - selected.latitude) * Math.PI / 180 * R;
+    const east = (other.longitude - selected.longitude) * Math.PI / 180 * R * Math.cos(lat);
+    return { forwardMeters: north * Math.cos(heading) + east * Math.sin(heading),
+        starboardMeters: east * Math.cos(heading) - north * Math.sin(heading) };
+}
+
 function sensorForSource(source, sensors) {
     if (typeof source !== 'string' || !Array.isArray(sensors)) return null;
-    return sensors.find(sensor => sensor?.$source === source ||
-        (typeof sensor?.sensorId === 'string' && source === `${sensor.sensorId}.ccrp`)) || null;
+    const matches = sensors.filter(sensor => sensor?.$source === source ||
+        (typeof sensor?.sensorId === 'string' && source === `${sensor.sensorId}.ccrp`));
+    return matches.length === 1 ? matches[0] : null;
 }
 
 function resolveReference(source, settings) {
@@ -48,14 +62,16 @@ function vesselReference(position, source, heading, geometry, settings) {
         (!headingValid && reference.kind !== 'ccrp') || reference.kind === 'unknown')
         return { valid: false, reason: !fixValid ? 'INVALID_FIX' : reference.kind === 'unknown' ? 'UNKNOWN_REFERENCE' :
             !dimensionsValid ? 'MISSING_DIMENSIONS' : 'MISSING_HEADING', reference: reference.kind, source };
+    if (!Number.isFinite(reference.sensor?.fromBow) || reference.sensor.fromBow < 0 ||
+        !Number.isFinite(reference.sensor?.fromCenter) ||
+        (dimensionsValid && (reference.sensor.fromBow > length ||
+            Math.abs(reference.sensor.fromCenter) > beam / 2)))
+        return {valid:false, reason:'MISSING_ANTENNA_OFFSET', reference:reference.kind, source};
     const bearing = headingValid ? ((heading % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) : null;
     let center;
     if (reference.kind === 'ccrp') center = { latitude: position.latitude, longitude: position.longitude };
     else {
         const fromBow = reference.sensor.fromBow, fromCenter = reference.sensor.fromCenter;
-        if (!Number.isFinite(fromBow) || fromBow < 0 || fromBow > length ||
-            !Number.isFinite(fromCenter) || Math.abs(fromCenter) > beam / 2)
-            return { valid: false, reason: 'MISSING_ANTENNA_OFFSET', reference: reference.kind, source };
         // This Signal K server defines fromCenter as positive to starboard.
         // From antenna to CCRP, right = -fromCenter.
         center = move(position, fromBow - length / 2, -fromCenter, bearing);
@@ -66,4 +82,4 @@ function vesselReference(position, source, heading, geometry, settings) {
         hull: dimensionsValid ? { length, beam, bow: length / 2, stern: length / 2, port: beam / 2, starboard: beam / 2 } : null };
 }
 
-module.exports = { move, separationMeters, resolveReference, vesselReference };
+module.exports = { move, separationMeters, displacementOnVesselAxes, resolveReference, vesselReference };

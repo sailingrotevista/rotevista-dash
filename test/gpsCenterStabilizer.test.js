@@ -55,6 +55,41 @@ test('pipeline publishes stabilized center and bow with raw fix provenance uncha
     assert.equal(operational.at(-1).timestamp,origin+1000);
 });
 
+test('GPS diagnostics compare independent CCRP centers only with close fix and heading times',()=>{
+    const north={latitude:base.latitude+3/6371000*180/Math.PI,longitude:base.longitude};
+    const other=east(2);
+    other.latitude=north.latitude;
+    const settings={gnssCorrection:'both',gnssSensors:[
+        {sensorId:'Alpha',$source:'alpha.raw',fromBow:6,fromCenter:0},
+        {sensorId:'Beta',$source:'beta.raw',fromBow:6,fromCenter:0}
+    ]};
+    const fixes=[
+        {source:'Alpha.ccrp',timestamp:origin,value:base,selected:true},
+        {source:'Beta.ccrp',timestamp:origin+1000,value:other,selected:false},
+        {source:'alpha.raw',timestamp:origin+3000,value:base,selected:false}
+    ];
+    const pipeline=createSensorPipeline({app:{config:{settings}},
+        sensorNormalizer:{getSourceDiagnostics:()=>[],getUsableGpsFixes:()=>fixes,
+            getGpsSourceSog:()=>0,setGpsSourcePriority(){},tick:()=>({measurements:{
+                'navigation.position':{valid:true,value:base,source:'Alpha.ccrp',timestamp:origin,expiresAt:origin+10000},
+                'navigation.headingTrue':{valid:true,value:0,timestamp:origin+1000,expiresAt:origin+6000}
+            }})},
+        sensorDerivedData:{process:s=>({...s,derived:{vmg:null}})},
+        aisEngine:{getOwnGeometry:()=>({length:12,beam:4}),setResolvedVesselReference(){}},
+        windEngine:new Proxy({}, {get:()=>()=>{}})});
+    pipeline.process(origin+3000);
+    const checks=pipeline.getVesselReference().sourceChecks;
+    const beta=checks.find(check=>check.source==='Beta.ccrp');
+    assert.equal(beta.timeSkewMs,1000);
+    assert.equal(beta.sameAntennaAsSelected,false);
+    assert.ok(Math.abs(beta.forwardMeters-3)<.001);
+    assert.ok(Math.abs(beta.starboardMeters-2)<.001);
+    const copy=checks.find(check=>check.source==='alpha.raw');
+    assert.equal(copy.sameAntennaAsSelected,true);
+    assert.equal(copy.forwardMeters,null);
+    assert.equal(copy.starboardMeters,null);
+});
+
 test('an unmapped antenna remains a provisional navigation position, not a verified center',()=>{
     const raw={valid:true,value:base,source:'unconfigured.gps',timestamp:origin,expiresAt:origin+10000};
     const observed=[];

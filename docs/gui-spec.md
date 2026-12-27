@@ -18,6 +18,7 @@ Il documento descrive presentazione e interazioni; le regole del motore restano 
 - Usare `visualViewport` quando disponibile, con ripiego su `innerHeight`; aggiornare dimensioni e spostamenti al ridimensionamento e alla ripresa della pagina.
 - In standalone/fullscreen usare il ramo dedicato a tutta l'area dell'app: il codice attuale imposta altezza `100vh`, larghezza `100%` e origine zero.
 - Rispettare le safe area nei controlli e nei contenuti. Lo sfondo può estendersi sotto le aree di sistema, ma i comandi devono restare raggiungibili.
+- Nella vista AIS e in AnchorGuard i comandi ai bordi usano 12 px laterali e 8 px dal basso, salvo un inset di sicurezza maggiore. La barra superiore usa 16 px oltre all'inset superiore. I pulsanti flottanti condividono questi margini su telefono e tablet.
 - Il layout Wind deve adattare strumenti e blocchi allo spazio disponibile, evitando il taglio dell'ultima riga e riserve inferiori superflue.
 - Fullscreen browser e webapp installata sono modalità distinte. La richiesta fullscreen usa le API del browser; la disponibilità effettiva dipende dal dispositivo.
 - In AIS il banner usa la safe area superiore; pannelli e controlli devono tener conto della sua altezza effettiva.
@@ -27,6 +28,12 @@ Il documento descrive presentazione e interazioni; le regole del motore restano 
 Questi sono obiettivi del layout e comportamenti implementati, non una garanzia già verificata per ogni combinazione di browser, dimensioni e barre di sistema.
 
 ## Navigazione principale
+
+Le incoerenze rilevate nella configurazione GNSS appaiono come avviso compatto
+in basso sia nella vista Wind sia nella vista AIS. Il collegamento Details apre
+la diagnostica GPS. L'avviso rimane finché la configurazione o i dati osservati
+non lo risolvono; non è un allarme di collisione o deriva. Un esito senza
+incoerenze non certifica la posizione fisica delle antenne.
 
 - La dashboard comprende vista Wind e vista AIS.
 - Lo swipe orizzontale a due dita passa da Wind ad AIS. In AIS non deve interferire con il pinch della mappa; il ritorno a Wind usa il pulsante dedicato.

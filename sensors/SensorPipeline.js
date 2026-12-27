@@ -1,9 +1,10 @@
 'use strict';
 
 const { positionPriorityPolicy } = require('./02_select/SignalKPositionPriority');
-const { vesselReference, separationMeters, move } = require('./03_resolve_position/VesselPositionResolver');
+const { vesselReference, separationMeters, displacementOnVesselAxes, move } = require('./03_resolve_position/VesselPositionResolver');
 const { GpsCenterStabilizer } = require('./03_resolve_position/GpsCenterStabilizer');
 const { GpsTrajectoryGuard } = require('./03_resolve_position/GpsTrajectoryGuard');
+const { checkGnssConfiguration } = require('./03_resolve_position/GnssConfigurationCheck');
 const angularSensorPaths = require('../shared/angularSensorPaths.json');
 
 function createSensorPipeline({ app, sensorNormalizer, sensorDerivedData, aisEngine, windEngine }) {
@@ -37,19 +38,33 @@ function createSensorPipeline({ app, sensorNormalizer, sensorDerivedData, aisEng
             if (result.bow && headingReady)
                 result.bow = move(result.center, result.hull.bow, 0, heading.value);
         }
+        const selectedSensor = settings?.gnssSensors?.find(sensor => sensor?.$source === position?.source ||
+            `${sensor?.sensorId}.ccrp` === position?.source);
         const sourceChecks = (sensorNormalizer.getUsableGpsFixes?.(now) || []).map(fix => {
             const comparable = headingReady && Math.abs(fix.timestamp - position.timestamp) <= 5000;
             const candidate = vesselReference(fix.value, fix.source, comparable ? heading.value : null, geometry, settings);
             const trajectory = candidate.valid
                 ? gpsTrajectoryGuard.observe(fix.source, candidate.center, fix.timestamp) : null;
+            const timeSkewMs = Number.isFinite(fix.timestamp) && Number.isFinite(position?.timestamp)
+                ? fix.timestamp - position.timestamp : null;
+            const axesComparable = result.valid && candidate.valid && headingReady && Number.isFinite(timeSkewMs) &&
+                Math.abs(timeSkewMs) <= 2000 && Math.abs(heading.timestamp - fix.timestamp) <= 2000 &&
+                Math.abs(heading.timestamp - position.timestamp) <= 2000;
+            const axes = axesComparable
+                ? displacementOnVesselAxes(result.rawCenter || result.center, candidate.center, heading.value) : null;
+            const candidateSensor = settings?.gnssSensors?.find(sensor => sensor?.$source === fix.source ||
+                `${sensor?.sensorId}.ccrp` === fix.source);
             return { source: fix.source, timestamp: fix.timestamp, selected: fix.selected,
                 reference: candidate.reference, valid: candidate.valid, reason: candidate.reason ?? null,
                 trajectoryAccepted: trajectory?.accepted ?? null,
                 trajectoryReason: trajectory?.reason ?? null,
+                timeSkewMs, sameAntennaAsSelected: Boolean(selectedSensor && candidateSensor && selectedSensor === candidateSensor),
+                forwardMeters: axes?.forwardMeters ?? null, starboardMeters: axes?.starboardMeters ?? null,
                 separationMeters: result.valid && candidate.valid && comparable
                     ? separationMeters(candidate.center, result.rawCenter || result.center) : null };
         });
-        return { ...result, timestamp: position?.timestamp ?? null,
+        return { ...result, configurationCheck: checkGnssConfiguration(settings, geometry, position?.source, sourceChecks),
+            timestamp: position?.timestamp ?? null,
             headingTimestamp: headingReady ? heading.timestamp : null,
             positionExpiresAt: position?.expiresAt ?? null, sourceChecks };
     }

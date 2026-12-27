@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { vesselReference } = require('../sensors/03_resolve_position/VesselPositionResolver');
+const { vesselReference, displacementOnVesselAxes } = require('../sensors/03_resolve_position/VesselPositionResolver');
 
 const position = { latitude: 36, longitude: 14 };
 const geometry = { length: 12, beam: 4 };
@@ -10,6 +10,20 @@ const settings = { gnssSensors: [sensor], gnssCorrection: 'off' };
 const metres = (a, b) => ({
     north: (b.latitude - a.latitude) * Math.PI / 180 * 6371000,
     east: (b.longitude - a.longitude) * Math.PI / 180 * 6371000 * Math.cos(a.latitude * Math.PI / 180),
+});
+
+test('signed CCRP difference follows vessel forward and starboard axes', () => {
+    const north = { latitude: position.latitude + 3 / 6371000 * 180 / Math.PI, longitude: position.longitude };
+    const east = { latitude: position.latitude,
+        longitude: position.longitude + 2 / (6371000 * Math.cos(position.latitude * Math.PI / 180)) * 180 / Math.PI };
+    const ahead = displacementOnVesselAxes(position, north, 0);
+    assert.ok(Math.abs(ahead.forwardMeters - 3) < .001);
+    assert.ok(Math.abs(ahead.starboardMeters) < .001);
+    const starboard = displacementOnVesselAxes(position, east, 0);
+    assert.ok(Math.abs(starboard.forwardMeters) < .001);
+    assert.ok(Math.abs(starboard.starboardMeters - 2) < .001);
+    const turned = displacementOnVesselAxes(position, north, Math.PI / 2);
+    assert.ok(Math.abs(turned.starboardMeters + 3) < .001);
 });
 
 test('raw starboard antenna projects to CCRP and bow using heading', () => {
@@ -54,6 +68,13 @@ test('a server-corrected center remains valid without vessel dimensions', () => 
     assert.equal(fix.bowStatus, 'MISSING_DIMENSIONS');
 });
 
+test('a declared in-place CCRP without an antenna offset is not accepted as verified', () => {
+    const fix = vesselReference(position, 'venus.gps', 0, geometry,
+        {...settings, gnssCorrection:'replace', gnssSensors:[{...sensor, fromBow:null}]});
+    assert.equal(fix.valid, false);
+    assert.equal(fix.reason, 'MISSING_ANTENNA_OFFSET');
+});
+
 test('unknown reference, absent offset or heading cannot manufacture a center', () => {
     assert.equal(vesselReference(position, 'other', 0, geometry, settings).reason, 'UNKNOWN_REFERENCE');
     assert.equal(vesselReference(position, 'other', null, geometry, settings).reason, 'UNKNOWN_REFERENCE');
@@ -61,6 +82,8 @@ test('unknown reference, absent offset or heading cannot manufacture a center', 
     assert.equal(vesselReference(position, 'venus.gps', 0, geometry,
         { ...settings, gnssSensors: [{ ...sensor, fromCenter: null }] }).reason, 'MISSING_ANTENNA_OFFSET');
     assert.equal(vesselReference(position, 'venus.gps', null, geometry, settings).reason, 'MISSING_HEADING');
+    assert.equal(vesselReference(position, 'venus.gps', 0, geometry,
+        {...settings, gnssSensors:[sensor, {...sensor}]}).reason, 'UNKNOWN_REFERENCE');
 });
 
 test('different antenna names, offsets and CCRP modes use the current Signal K settings', () => {

@@ -202,6 +202,7 @@ export function useDashboard() {
   const [topThreat, setTopThreat] = useState<AisTarget | null>(null);
   const [selectedAisTargetId, setSelectedAisTargetId] = useState<string | null>(null);
   const [dashboardMode, setDashboardMode] = useState<'live' | 'simulation' | 'mixed'>('live');
+  const [gnssConfigurationIssues, setGnssConfigurationIssues] = useState<Array<{code:string; severity:string; source:string | null}>>([]);
   const [dashboardEnvironment, setDashboardEnvironment] = useState('signalk');
   const sharedSessionManagedRef = useRef(false);
   const sharedSessionModeRef = useRef('live');
@@ -1006,6 +1007,10 @@ export function useDashboard() {
         sharedSessionModeRef.current = frame.mode;
         sessionConnectedRef.current = true;
         setDashboardMode(frame.mode); setDashboardEnvironment(frame.environment);
+        setGnssConfigurationIssues(frame.mode === 'simulation' ? [] :
+          (Array.isArray(frame.vesselReference?.configurationCheck?.issues) ?
+            frame.vesselReference.configurationCheck.issues.filter((issue: any) =>
+              issue?.severity === 'error' || issue?.severity === 'warning') : []));
         setOwnShipMotion(frame.ownMotion || null);
         sharedEnvironmentRef.current = frame.environment;
         normalizedSogRef.current = frame.normalizedSog === true;
@@ -2192,6 +2197,7 @@ export function useDashboard() {
     isMixedSimulation: dashboardMode === 'mixed',
     dashboardMode,
     dashboardEnvironment,
+    gnssConfigurationIssues,
     unsnoozeThreats,
     selectedAisTargetId,
     setSelectedAisTargetId,
