@@ -1,5 +1,10 @@
 # Changes
 
+## 10.0.0-beta.8 — 2026-12-27
+
+- Warn when Signal K publishes raw GNSS antenna positions while Dash resolves its own vessel center.
+- Explain the distinction in GPS diagnostics without blocking position or safety monitoring.
+
 ## 10.0.0-beta.7 — 2026-12-27
 
 - Clear a cached vessel length when Signal K reports zero, so the GNSS setup warning reflects missing dimensions.

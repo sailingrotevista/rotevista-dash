@@ -14,6 +14,9 @@ test('GNSS configuration check distinguishes structural errors from physical ver
         geometry, 'receiver.raw');
     assert.equal(missing.status, 'error');
     assert.ok(missing.issues.some(issue => issue.code === 'MISSING_ANTENNA_OFFSET'));
+    const raw = checkGnssConfiguration({gnssCorrection:'off', gnssSensors:[sensor]}, geometry, 'receiver.raw');
+    assert.equal(raw.status, 'warning');
+    assert.deepEqual(raw.issues, [{code:'SIGNALK_CCRP_NOT_PUBLISHED', severity:'warning', source:null}]);
     const duplicate = checkGnssConfiguration({gnssCorrection:'both', gnssSensors:[sensor, {...sensor}]},
         geometry, 'receiver.raw');
     assert.ok(duplicate.issues.some(issue => issue.code === 'DUPLICATE_ANTENNA_IDENTITY'));

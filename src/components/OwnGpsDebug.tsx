@@ -69,7 +69,8 @@ export function OwnGpsDebug() {
             !s.sameAntennaAsSelected && Number.isFinite(s.forwardMeters) &&
             Number.isFinite(s.starboardMeters) && s.separationMeters > 10);
           const configurationIssue = next.vesselReference?.configurationCheck?.issues?.[0];
-          setReferenceAdvice(configurationIssue ?
+          setReferenceAdvice(configurationIssue?.code === 'SIGNALK_CCRP_NOT_PUBLISHED' ?
+            'Signal K publishes the raw antenna position. Dash resolves its own vessel center; other apps need Signal K CCRP correction enabled to receive a center position.' : configurationIssue ?
             `GNSS configuration check: ${configurationIssue.code}${configurationIssue.source ? ` (${configurationIssue.source})` : ''}. Check Signal K antenna positions and CCRP mode.` :
             disagreement ? 'GPS sources disagree by more than 10 m at the vessel center. Check antenna offsets and CCRP correction in Signal K.' :
             next.vesselReference?.valid && !next.vesselReference.bow ? 'Vessel center is resolved. A fresh true heading is needed to locate the bow.' :

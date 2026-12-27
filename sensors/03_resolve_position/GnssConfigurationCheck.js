@@ -48,6 +48,7 @@ function checkGnssConfiguration(settings, geometry, selectedSource, sourceChecks
         else if (!check.sameAntennaAsSelected && check.separationMeters > 10)
             add('ANTENNA_CENTER_DISAGREEMENT', 'warning', check.source);
     }
+    if (mode === 'off' && sensors.length) add('SIGNALK_CCRP_NOT_PUBLISHED', 'warning');
     return {mode, status: issues.some(issue => issue.severity === 'error') ? 'error' :
         issues.length ? 'warning' : 'unverified', issues};
 }

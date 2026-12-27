@@ -29,6 +29,8 @@ La connessione di ingresso è in `index.js`; il timer esistente a 1 Hz chiama Se
 `GnssConfigurationCheck` espone in `vesselReference.configurationCheck` identità
 duplicate o mancanti, offset fuori scafo, dimensioni mancanti, copie `.ccrp`
 incompatibili con la modalità Signal K e discrepanze tra centri sincronizzati.
+Con `No correction`, espone un avviso: Dash calcola il proprio CCRP, ma Signal K
+continua a pubblicare la posizione grezza dell'antenna per gli altri consumer.
 `status: unverified` significa che non è stata trovata un'incoerenza: la posizione
 fisica delle antenne e la correzione in place non sono dimostrabili dal solo
 flusso. Il controllo è diagnostico e non disattiva gli allarmi di sicurezza.
