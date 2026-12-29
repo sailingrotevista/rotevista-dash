@@ -1,5 +1,10 @@
 # Changes
 
+## 10.0.0 — 2026-12-29
+
+- Promote the tested 10.0.0-beta.8 feature set to the stable release.
+- Keep GNSS configuration diagnostics and vessel-center provenance visible without interrupting position or safety monitoring.
+
 ## 10.0.0-beta.8 — 2026-12-27
 
 - Warn when Signal K publishes raw GNSS antenna positions while Dash resolves its own vessel center.
