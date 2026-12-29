@@ -86,15 +86,15 @@ test('silence still expires at five seconds while a reset stops sampling immedia
  const e = engine(), path = 'navigation.speedOverGround', now = Date.now();
  const writes = [];
  e.manageHistory = (channel,value) => {if (channel === 'sog') writes.push(value);};
- feedWindInput(e,path,1,now-4999);
+ feedWindInput(e,path,1,now-4999,now);
  e.sampleHistory(now);
  assert.equal(writes.length,1);
  e.sampleHistory(now+1000);
  assert.equal(writes.length,1);
  const resetEngine = engine();
  resetEngine.manageHistory = e.manageHistory;
- feedWindInput(resetEngine,path,1,now-1000);
- feedWindInput(resetEngine,path,null,now);
+ feedWindInput(resetEngine,path,1,now-1000,now);
+ feedWindInput(resetEngine,path,null,now,now);
  resetEngine.sampleHistory(now);
  assert.equal(writes.length,1);
  assert.equal(resetEngine.getRawTimes()[path],now);

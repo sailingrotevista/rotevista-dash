@@ -15,14 +15,14 @@ const categories={
     'environment.depth.belowTransducer':['Depth',DepthNormalizer],
 };
 const inputs=new WeakMap();
-function feedWindInput(engine,path,value,timestamp=Date.now()) {
+function feedWindInput(engine,path,value,timestamp=Date.now(),receivedAt=Date.now()) {
     const angle=Object.prototype.hasOwnProperty.call(anglePaths,path);
     const category=categories[path];
     if(!category&&!angle)return engine.processIncomingDelta(path,value,timestamp);
     let channels=inputs.get(engine);
     if(!channels){channels={};inputs.set(engine,channels);}
     const normalizer=channels[path] || (channels[path]=angle?new AngleNormalizer(path):new category[1]());
-    const now=Date.now();
+    const now=receivedAt;
     normalizer.ingest({path,value,timestamp,receivedAt:now,source:'test-receiver'});
     const derived=new SensorDerivedData().process({sampledAt:now,measurements:Object.fromEntries(Object.entries(channels).map(([p,n])=>[p,n.tick(now)]))});
     if(angle)engine.applyNormalizedAngle(path,derived.measurements[path],now);
